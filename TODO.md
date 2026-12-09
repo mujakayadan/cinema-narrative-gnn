@@ -35,10 +35,13 @@ Every task is done when all of these hold, in addition to its own acceptance cri
 
 ## E-01 Core schema, TGN, and paper
 
+- **Issue:** #1
+
 Establish the temporal attributed character graph schema, reference NarrativeTGN model, motif miner, video conditioning compiler, and initial LaTeX manuscript.
 
 ### T-001 Establish repository, ADR practice, and reference NarrativeTGN
 
+- **Issue:** #2
 - **Milestone:** M1
 - **Depends on:** none
 - **Traces:** FR-01, FR-02, FR-03, FR-04, FR-05, NFR-01, NFR-02, ARCHITECTURE.md §5, §17
@@ -54,10 +57,13 @@ Implement `schema.py`, `dataset.py`, `model.py`, `motifs.py`, `video_conditionin
 
 ## E-02 IMDb and screenplay alignment
 
+- **Issue:** #3
+
 Connect public IMDb TSV metadata (`title.basics`, `title.principals`, `title.ratings`) with open screenplay datasets (MovieSum, SummScreen, STAGE) to build a real-film temporal graph corpus.
 
 ### T-002 Build IMDb TSV streaming loader and entity index
 
+- **Issue:** #4
 - **Milestone:** M2
 - **Depends on:** T-001
 - **Traces:** FR-01, NFR-04, ARCHITECTURE.md §8 Data, ADR-0003
@@ -67,11 +73,12 @@ Add `src/cinema_narrative_gnn/imdb_loader.py` to stream gzipped IMDb TSVs withou
 
 **Acceptance criteria**
 
-- [ ] Streaming parser processes IMDb TSV fixtures in constant memory (`<= 512 MB` RSS).
-- [ ] Unit tests verify `tt*` and `nm*` join integrity and genre normalization.
+- [x] Streaming parser processes IMDb TSV fixtures in constant memory (`<= 512 MB` RSS).
+- [x] Unit tests verify `tt*` and `nm*` join integrity and genre normalization.
 
 ### T-003 Build screenplay scene parser and coreference-to-edge extractor
 
+- **Issue:** #5
 - **Milestone:** M2
 - **Depends on:** T-002
 - **Traces:** FR-01, FR-02, ARCHITECTURE.md §7 Runtime flows, ADR-0003
@@ -81,15 +88,18 @@ Add `src/cinema_narrative_gnn/screenplay_parser.py` to segment screenplays into 
 
 **Acceptance criteria**
 
-- [ ] Parser converts sample MovieSum/STAGE screenplays into valid `FilmGraphSequence` objects.
-- [ ] Normalized narrative time $\tau_t \in [0, 1]$ and act boundaries match scene ordering.
+- [x] Parser converts sample MovieSum/STAGE screenplays into valid `FilmGraphSequence` objects.
+- [x] Normalized narrative time $\tau_t \in [0, 1]$ and act boundaries match scene ordering.
 
 ## E-03 PyTorch Geometric training and ablations
+
+- **Issue:** #6
 
 Scale `NarrativeTGN` from the NumPy reference implementation to a batched PyTorch Geometric backend with counterfactual ablations and CI hardening.
 
 ### T-004 Implement PyTorch Geometric NarrativeTGN backend
 
+- **Issue:** #7
 - **Milestone:** M3
 - **Depends on:** T-003
 - **Traces:** FR-02, FR-03, NFR-01, NFR-02, ARCHITECTURE.md §5 Containers, ADR-0002
@@ -104,6 +114,7 @@ Add an optional `torch`/`torch_geometric` backend in `src/cinema_narrative_gnn/p
 
 ### T-005 Run counterfactual edge perturbation and threat-model hardening
 
+- **Issue:** #8
 - **Milestone:** M3
 - **Depends on:** T-004
 - **Traces:** FR-03, FR-04, NFR-03, NFR-04, ARCHITECTURE.md §10 Security
@@ -118,10 +129,13 @@ Implement counterfactual edge-flip evaluation (measuring genre and ending sensit
 
 ## E-04 Video conditioning adapter and publication
 
+- **Issue:** #9
+
 Validate `VideoConditioningPlan` against an open multi-shot video generator and publish the final manuscript with a Zenodo DOI.
 
 ### T-006 Export JSON-Schema-validated EntityMemoryToken conditioning adapter
 
+- **Issue:** #10
 - **Milestone:** M4
 - **Depends on:** T-004
 - **Traces:** FR-05, NFR-03, ARCHITECTURE.md §9 Interfaces, ADR-0004
@@ -136,6 +150,7 @@ Define a versioned JSON schema (`schemas/video_conditioning_plan.v1.json`) for `
 
 ### T-007 Publish paper to mujakayadan/blog and mint Zenodo DOI
 
+- **Issue:** #11
 - **Milestone:** M4
 - **Depends on:** T-005, T-006
 - **Traces:** NFR-04, ARCHITECTURE.md §14 Environments and delivery

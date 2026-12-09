@@ -120,9 +120,9 @@ flowchart TB
   miner -->|"Motif matrix"| paper
 ```
 
-### Graph Builder (`src/cinema_narrative_gnn/schema.py`, `dataset.py`)
+### Graph Builder (`src/cinema_narrative_gnn/schema.py`, `dataset.py`, `imdb_loader.py`, `screenplay_parser.py`)
 
-- **Responsibility:** Defines `CharacterNode`, `RelationshipEdge`, `SceneGraph`, `FilmGraphSequence`, NetworkX conversion, and synthetic/IMDb-aligned corpus generation.
+- **Responsibility:** Defines `CharacterNode`, `RelationshipEdge`, `SceneGraph`, `FilmGraphSequence`, NetworkX conversion, synthetic corpus generation, streaming IMDb TSV entity indexing (`imdb_loader.py`), and unified MovieSum/STAGE screenplay parsing (`screenplay_parser.py`).
 - **Technology:** Python 3.11+, `numpy==2.2.4`, `networkx==3.4.2`.
 - **Scaling unit:** Single-process streaming per film.
 
@@ -201,7 +201,7 @@ erDiagram
 
 ## 9. Interfaces
 
-- **Python Library API:** Exported from `cinema_narrative_gnn.__init__` (`generate_synthetic_film_corpus`, `train_narrative_tgn`, `evaluate_model`, `extract_temporal_motifs`, `compute_film_dna`, `find_similar_films`, `compile_video_conditioning_plan`).
+- **Python Library API:** Exported from `cinema_narrative_gnn.__init__` (`generate_synthetic_film_corpus`, `load_imdb_entity_index`, `parse_screenplay_to_film_graph`, `load_moviesum_json`, `load_stage_jsonl`, `train_narrative_tgn`, `evaluate_model`, `extract_temporal_motifs`, `compute_film_dna`, `find_similar_films`, `compile_video_conditioning_plan`).
 - **CLI Study Runner:** `uv run python scripts/run_study.py` writes `paper/figures/results_summary.json` and PNG figures.
 - **Conditioning Contract:** `VideoConditioningPlan` dataclass (versioned JSON schema planned in `T-006`).
 
