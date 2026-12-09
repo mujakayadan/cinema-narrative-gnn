@@ -1,0 +1,27 @@
+# Python & uv
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+dist/
+build/
+
+# Local data (IMDb TSVs & screenplays stay out of git)
+data/
+*.tsv
+*.tsv.gz
+
+# LaTeX build intermediates (keep paper/main.pdf and paper/figures/)
+paper/*.aux
+paper/*.bbl
+paper/*.bcf
+paper/*.blg
+paper/*.fdb_latexmk
+paper/*.fls
+paper/*.log
+paper/*.out
+paper/*.run.xml
+paper/*.synctex.gz
+paper/figures/*.aux
+paper/figures/*.log

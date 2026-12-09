@@ -1,0 +1,58 @@
+{
+  "title": "NarrativeGraph Research & Training Pipeline",
+  "direction": "LR",
+  "nodes": [
+    {
+      "id": "imdb",
+      "label": "IMDb TSVs and Screenplays",
+      "icon": "generic.storage.Storage"
+    },
+    {
+      "id": "ingest",
+      "label": "Graph Builder",
+      "icon": "programming.language.Python"
+    },
+    {
+      "id": "tgn",
+      "label": "NarrativeTGN and Motif Miner",
+      "icon": "onprem.compute.Server"
+    },
+    {
+      "id": "cond",
+      "label": "Video Conditioning Compiler",
+      "icon": "programming.language.Python"
+    },
+    {
+      "id": "figs",
+      "label": "Checkpoints and LaTeX PDF",
+      "icon": "generic.storage.Storage"
+    }
+  ],
+  "edges": [
+    {
+      "from": "imdb",
+      "to": "ingest",
+      "label": "TSV / JSON"
+    },
+    {
+      "from": "ingest",
+      "to": "tgn",
+      "label": "FilmGraphSequence"
+    },
+    {
+      "from": "tgn",
+      "to": "cond",
+      "label": "States and Coherence"
+    },
+    {
+      "from": "tgn",
+      "to": "figs",
+      "label": "Metrics and Motifs"
+    },
+    {
+      "from": "cond",
+      "to": "figs",
+      "label": "Conditioning Plan"
+    }
+  ]
+}

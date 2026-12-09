@@ -1,0 +1,47 @@
+\documentclass[tikz,border=8pt]{standalone}
+\usepackage{tikz}
+\usepackage{amsmath}
+\usetikzlibrary{arrows.meta,positioning,shapes.geometric,fit,backgrounds}
+
+\begin{document}
+\begin{tikzpicture}[
+    font=\sffamily\small,
+    >=Stealth,
+    box/.style={draw=black!75, rounded corners=4pt, fill=blue!6, minimum width=2.8cm, minimum height=1.15cm, align=center, thick},
+    gnn/.style={draw=teal!75!black, rounded corners=4pt, fill=teal!10, minimum width=3.1cm, minimum height=1.2cm, align=center, thick},
+    head/.style={draw=orange!80!black, rounded corners=4pt, fill=orange!10, minimum width=2.9cm, minimum height=1.05cm, align=center, thick},
+    video/.style={draw=purple!75!black, rounded corners=4pt, fill=purple!10, minimum width=3.1cm, minimum height=1.15cm, align=center, thick},
+    arr/.style={->, thick, draw=black!70}
+]
+
+% Column 1: Multimodal Input & IMDb Alignment
+\node[box] (imdb) {IMDb Entity Graph\\{\scriptsize (\texttt{tt*} titles, \texttt{nm*} cast, genres)}};
+\node[box, below=0.55cm of imdb] (script) {Screenplay / Video\\{\scriptsize (Scene-indexed interactions)}};
+
+% Column 2: Temporal Attributed Graph
+\node[gnn, right=1.1cm of imdb, yshift=-0.85cm] (tgraph) {Temporal Attributed Graph\\{\scriptsize $G_t = (V_t, E_t)$, $\tau = t/T \in [0,1]$}\\{\scriptsize Signed edges: $+1$ ally, $-1$ rival}};
+
+% Column 3: NarrativeTGN Core
+\node[gnn, right=1.0cm of tgraph] (tgn) {\textbf{NarrativeTGN}\\{\scriptsize Signed Relational Attention}\\{\scriptsize + GRU Node Memory $m_i(t)$}\\{\scriptsize + Act-Phase Encoding $\phi(\tau)$}};
+
+% Column 4: Downstream Heads
+\node[head, right=1.1cm of tgn, yshift=1.35cm] (genre) {Genre \& Pacing\\Classification};
+\node[head, right=1.1cm of tgn] (motif) {Motif \& ``Movie DNA''\\Retrieval};
+\node[head, right=1.1cm of tgn, yshift=-1.35cm] (critic) {Next-Scene Sign \&\\Narrative Critic};
+
+% Column 5: 3-Year Video Conditioning Bridge
+\node[video, right=1.0cm of motif] (cond) {Video Conditioning Plan\\{\scriptsize Entity-Memory Tokens $h_i(t)$}\\{\scriptsize Spatial/Gaze Constraints $e_{ij}(t)$}};
+
+% Arrows
+\draw[arr] (imdb.east) -- ++(0.45,0) |- (tgraph.west);
+\draw[arr] (script.east) -- ++(0.45,0) |- (tgraph.west);
+\draw[arr] (tgraph.east) -- (tgn.west);
+\draw[arr] (tgn.east) -- ++(0.45,0) |- (genre.west);
+\draw[arr] (tgn.east) -- (motif.west);
+\draw[arr] (tgn.east) -- ++(0.45,0) |- (critic.west);
+\draw[arr] (genre.east) -- ++(0.4,0) |- (cond.west);
+\draw[arr] (motif.east) -- (cond.west);
+\draw[arr] (critic.east) -- ++(0.4,0) |- (cond.west);
+
+\end{tikzpicture}
+\end{document}

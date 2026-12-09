@@ -1,0 +1,12 @@
+{
+  "num_train": 126,
+  "num_test": 54,
+  "initial_loss": 0.1845,
+  "final_loss": 0.0523,
+  "genre_accuracy": 1.0,
+  "edge_sign_accuracy": 0.9823,
+  "mean_coherence_score": -0.0596,
+  "dna_precision_at_5_sample": 1.0,
+  "sample_plan_frames": 18,
+  "sample_plan_coherence": -0.1153
+}

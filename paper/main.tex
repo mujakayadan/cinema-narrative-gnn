@@ -1,0 +1,151 @@
+\documentclass[11pt]{article}
+\usepackage[margin=1in]{geometry}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{graphicx}
+\usepackage[backend=biber,style=numeric,sorting=none]{biblatex}
+\usepackage{hyperref}
+
+\addbibresource{refs.bib}
+
+\title{\textbf{NarrativeGraph: Temporal Attributed Character-Relationship Graph Neural Networks for Cinema Modeling and Long-Form Video Conditioning}}
+\author{Muja Kayadan}
+\date{December 2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+Feature-length films derive their emotional resonance and genre identity not from isolated visual frames, but from how character attributes and interpersonal relationships evolve across acts. While recent long-video generation systems synthesize multi-shot sequences, they lack an explicit, persistent world-model of narrative causality, leading to character drift, relationship amnesia, and incoherent middle acts. In this paper, we formalize cinema as a sequence of scene-indexed, signed, heterogeneous character graphs aligned with IMDb entity metadata, and introduce \textbf{NarrativeTGN}, a Temporal Graph Neural Network that combines per-character recurrent memory with signed relational message passing and normalized narrative-phase encoding ($\tau = t/T \in [0,1]$). Beyond genre classification and next-scene relationship sign prediction, we show how NarrativeTGN enables (i) \emph{temporal motif and ``Favorite Movie DNA'' mining} to retrieve structurally analogous films across genres, and (ii) a \emph{three-year conditioning bridge} that compiles predicted scene graphs into persistent entity-memory tokens and spatial framing constraints for future full-length video generators, alongside a differentiable narrative critic. We release an open-source reference implementation and synthetic multi-genre benchmark demonstrating strong genre separation, edge-sign forecasting, and motif-level interpretability.
+\end{abstract}
+
+\section{Introduction}
+A central open problem in computational narrative and generative video is \emph{long-horizon story coherence}. Human audiences experience a film as a structured causal trajectory: characters enter with distinct traits and social roles, form alliances, suffer betrayals, lose mentors, and undergo transformations that give meaning to the ending. Current multimodal video generators~\cite{meng2025holocine,xiao2025videoauteur} have begun to produce multi-shot sequences, yet scaling from 30-second clips to 90--180 minute feature films exposes a fundamental bottleneck: pixel- and token-level context windows cannot natively maintain a consistent social and causal state over hundreds of scenes without an explicit structural backbone.
+
+This work develops a principled graph-theoretic solution to that bottleneck:
+\begin{enumerate}
+    \item \textbf{Graphing Characters and Evolving Edges:} Rather than treating a movie as a flat bag of scenes or a static co-occurrence network, we represent each film as a temporal sequence of attributed multigraphs $G = \{G_1, \dots, G_T\}$, where nodes encode static character traits alongside dynamic psychological states (emotional valence, agency, screen presence), and directed, signed, typed edges encode evolving relationships (alliance, rivalry, mentorship, deception, kinship, and power asymmetry).
+    \item \textbf{Aligning IMDb Metadata with Temporal Scene Streams:} IMDb provides rich macro-level priors—canonical title and person identifiers (\texttt{tt*}, \texttt{nm*}), genre taxonomies, cast billing centrality, and audience ratings—but lacks scene-by-scene temporal resolution. We propose aligning IMDb entity graphs with scene-indexed screenplays~\cite{papalampidi2020screenplay,saxena2024moviesum,tian2026stage} and multimodal movie annotations~\cite{vicol2018moviegraphs,huang2020movienet}.
+    \item \textbf{Temporal GNNs for Story Semantics:} We introduce \textbf{NarrativeTGN}, adapting Temporal Graph Networks~\cite{rossi2020temporal} to signed, heterogeneous dramatic graphs with normalized narrative-time positional encoding $\tau = t/T \in [0,1]$.
+    \item \textbf{Pattern Mining and Future Video Conditioning:} We extract interpretable temporal subgraph motifs (e.g., \emph{betrayal triangles}, \emph{mentor handoffs}, \emph{Act-II isolation}) to build a ``Favorite Movie DNA'' retrieval engine, and specify how the learned GNN serves as both a \emph{structural planner} and a \emph{narrative critic} for next-generation full-length video synthesis tools.
+\end{enumerate}
+
+\section{Related Work}
+\paragraph{Movie Understanding and Character Graphs.}
+Prior datasets have established the value of graph-structured representations for cinema. \emph{MovieGraphs}~\cite{vicol2018moviegraphs} annotates human-centric social situations, emotional attributes, and motivations in movie clips as local graphs, while \emph{MovieNet}~\cite{huang2020movienet} provides holistic multi-modal movie understanding benchmarks. Kukleva et al.~\cite{kukleva2020learning} jointly model interactions and longer-term relationships between movie characters from visual and dialogue cues. On the textual side, screenplay modeling has progressed from latent narrative structure~\cite{papalampidi2020screenplay} to large-scale screenplay summarization benchmarks such as \emph{MovieSum}~\cite{saxena2024moviesum}, character-aware discourse graphs (\emph{DiscoGraMS})~\cite{chitale2025discograms}, and full-screenplay evolving-story reasoning (\emph{STAGE})~\cite{tian2026stage}. Our work bridges these threads by unifying IMDb entity priors with continuous scene-level signed graph dynamics.
+
+\paragraph{Dynamic and Temporal Graph Neural Networks.}
+Static GNNs cannot capture how alliances flip into rivalries across acts. \emph{EvolveGCN}~\cite{pareja2020evolvegcn} evolves GCN parameters via recurrent networks, while \emph{Temporal Graph Networks (TGN)}~\cite{rossi2020temporal} maintain per-node memory modules updated upon timed interaction events. NarrativeTGN extends the TGN paradigm with separate cooperative ($+1$) and adversarial ($-1$) message channels, explicit edge-type and power-asymmetry conditioning, and normalized act-phase encoding.
+
+\paragraph{Narrative-Guided Long Video Generation.}
+Recent efforts toward long narrative video generation—including \emph{Narrative Graph}~\cite{sheoran2023narrative}, \emph{HoloCine}~\cite{meng2025holocine}, and \emph{Videoauteur}~\cite{xiao2025videoauteur}—highlight the necessity of high-level narrative planning to preserve cross-shot consistency. We extend this trajectory by positioning a trained temporal character GNN as a genre-aware world model and critic that enforces end-to-end dramatic coherence.
+
+\section{Problem Formulation and Data Schema}
+We model a film $F$ of $T$ scenes as a temporal attributed multigraph sequence $G^{(F)} = \{G_1, G_2, \dots, G_T\}$ paired with IMDb metadata $(y_{\text{genre}}, r_{\text{IMDb}}, \mathcal{I}_{\text{cast}})$.
+
+\paragraph{Normalized Narrative Time.}
+Raw wall-clock timestamps conflate pacing differences across runtimes (e.g., a 90-minute comedy vs.\ a 180-minute epic). We index every scene $t \in \{0, \dots, T-1\}$ by normalized narrative time $\tau_t = t / \max(T-1, 1) \in [0, 1]$, partitioned into three classical dramatic acts: Act~I ($\tau < 0.25$), Act~II ($0.25 \le \tau < 0.75$), and Act~III ($\tau \ge 0.75$).
+
+\paragraph{Node and Edge Representation.}
+At scene $t$, each active character $v_i \in V_t$ is represented by static traits $\mathbf{s}_i \in \mathbb{R}^4$ (billing rank inverse $1/\text{rank}_i$ and archetype priors anchored to IMDb \texttt{nm*} credits) and dynamic state features $\mathbf{d}_i(t) = [\text{valence}_i(t), \text{agency}_i(t), \text{presence}_i(t)]^\top \in [-1,1] \times [0,1] \times \{0,1\}$. Directed edges $e_{ij}(t) \in E_t$ carry a categorical relation $\text{type}_{ij}(t) \in \{\text{ally}, \text{rival}, \text{mentor}, \text{deception}, \text{kinship}, \text{neutral}\}$, a sign $s_{ij}(t) \in \{-1, +1\}$, an interaction intensity $w_{ij}(t) \in [0,1]$, and a power asymmetry scalar $p_{ij}(t) \in [-1,1]$.
+
+\section{Methodology: NarrativeTGN}
+Figure~\ref{fig:architecture} illustrates the end-to-end NarrativeTGN architecture.
+
+\begin{figure}[t]
+    \centering
+    \includegraphics[width=\linewidth]{figures/architecture.pdf}
+    \caption{Overview of the NarrativeGraph framework: IMDb entity priors and scene-indexed interactions feed into a temporal attributed graph, processed by NarrativeTGN's signed relational attention and GRU node memory to support genre classification, motif retrieval, narrative critique, and long-form video conditioning.}
+    \label{fig:architecture}
+\end{figure}
+
+\subsection{Signed Relational Message Passing}
+Cinema is fundamentally non-homophilous: adversarial edges carry opposite semantic pressure to cooperative edges. Given current character memories $\mathbf{m}_i(t-1) \in \mathbb{R}^d$, each directed edge $e_{ij}(t)$ produces a sign-routed message:
+\begin{equation}
+    \mathbf{u}_{ij}(t) = \tanh\!\left(\mathbf{W}_{\text{msg}}^{(s_{ij})} \big[\mathbf{m}_i(t-1) \,\|\, \mathbf{m}_j(t-1) \,\|\, \mathbf{e}_{\text{type}}(e_{ij}) \,\|\, s_{ij} \,\|\, w_{ij} \,\|\, p_{ij}\big]\right),
+\end{equation}
+where $\mathbf{W}_{\text{msg}}^{(+1)}$ and $\mathbf{W}_{\text{msg}}^{(-1)}$ are distinct projection matrices for cooperative and adversarial channels. Messages are aggregated per character weighted by interaction intensity $w_{ij}(t)$ and normalized by incident degree.
+
+\subsection{Recurrent Memory and Act-Phase Encoding}
+To align dramatic beats across films, we encode $\tau_t$ via sinusoidal act-phase embeddings $\phi(\tau_t) \in \mathbb{R}^{d_\tau}$. Each character's latent state is updated through a Gated Recurrent Unit (GRU):
+\begin{equation}
+    \mathbf{m}_i(t) = \text{GRU}\!\left(\mathbf{m}_i(t-1),\, \big[\mathbf{s}_i \,\|\, \mathbf{d}_i(t) \,\|\, \bar{\mathbf{u}}_i(t) \,\|\, \phi(\tau_t)\big]\right).
+\end{equation}
+Crucially, when a character is off-screen ($\text{presence}_i(t) = 0$), $\mathbf{m}_i(t-1)$ preserves their unresolved alliances and rivalries until they re-enter the narrative.
+
+\subsection{Multi-Task Objectives and Narrative Critic}
+We pool Act~I and Act~III character states alongside global trajectory statistics (valence drift, tension peak, sign-flip ratio, and mentor exit indicator) into a film embedding $\mathbf{z}_F$ for genre classification $\hat{y}_{\text{genre}} = \text{softmax}(\mathbf{W}_g \mathbf{z}_F + \mathbf{b}_g)$. Simultaneously, a pairwise temporal readout predicts next-scene relationship signs $P(s_{ij}(t+1) \mid \mathbf{m}_i(t), \mathbf{m}_j(t), \phi(\tau_{t+1}))$. The mean log-likelihood of observed transitions across a film defines the \textbf{Narrative Coherence Score}:
+\begin{equation}
+    \mathcal{C}(G^{(F)}) = \frac{1}{|E_{\text{trans}}|} \sum_{t=1}^{T-1} \sum_{e_{ij} \in E_{t+1}} \log P\!\left(s_{ij}(t+1) \mid \mathbf{m}_i(t), \mathbf{m}_j(t), \phi(\tau_{t+1})\right),
+\end{equation}
+which acts as a quantitative critic for evaluating generated storyboards and scripts.
+
+\section{Narrative Motif Mining and ``Favorite Movie DNA''}
+Beyond black-box embeddings, filmmakers and analysts benefit from interpretable structural patterns. We define five canonical temporal motifs over $G^{(F)}$:
+\begin{itemize}
+    \item \textbf{Betrayal Triangle:} A directed edge $(u,v)$ transitions from positive ($s > 0$) in Act~I/II to negative ($s < 0$) in Act~II/III.
+    \item \textbf{Mentor Handoff:} A \texttt{mentor} edge in Act~I/II is followed by the mentor's exit ($\text{presence} \to 0$) by Act~III.
+    \item \textbf{Act-II Isolation:} The protagonist's positive degree drops by $\ge 25\%$ in Act~II relative to Act~I.
+    \item \textbf{Ensemble Convergence:} Three or more positive edges converge on the protagonist in Act~II/III.
+    \item \textbf{Reconciliation Arc:} An adversarial edge in Act~I/II transitions to cooperative ($s > 0$) in Act~III.
+\end{itemize}
+Concatenating motif counts with act-wise mean valence, tension, and cooperative edge ratios yields a normalized \textbf{Narrative DNA} vector $\mathbf{d}_F$, enabling cosine-similarity retrieval of structurally kindred films from a user's favorites.
+
+\section{The Three-Year Bridge: Conditioning Full-Length Video Synthesis}
+When generative video models scale to feature-length runtimes, generating frames autoregressively from text prompts alone will fail due to identity drift and plot amnesia. We propose a three-tier hierarchical conditioning interface implemented in \texttt{video\_conditioning.py}:
+\begin{enumerate}
+    \item \textbf{Macro Graph Planning:} Given a target genre, cast size, and desired motifs (e.g., ``Heist ensemble with a late betrayal''), NarrativeTGN rolls out or validates a complete scene-graph sequence $\hat{G}_{1:T}$.
+    \item \textbf{Entity-Memory Token Binding:} Each active node $v_i$ at scene $t$ exports an \emph{Entity-Memory Token} containing its persistent character ID, archetype, valence, agency, and truncated latent state $\mathbf{m}_i(t)$. Video diffusion cross-attention layers bind visual appearance embeddings to character IDs rather than transient prompt text.
+    \item \textbf{Relational Spatial and Gaze Constraints:} Each edge $e_{ij}(t)$ compiles into camera blocking directives (e.g., \emph{shot-reverse-shot high-contrast opposition} for $s_{ij} = -1$, \emph{split-focus asymmetric over-shoulder} for \texttt{deception}, or \emph{elevated two-shot} for high power asymmetry), translating graph topology directly into visual grammar.
+\end{enumerate}
+
+\section{Experiments and Results}
+We evaluate our reference implementation on a synthetic 180-film, 6-genre corpus ($126$ train / $54$ test films, $18$ scenes per film) designed to test genre-specific valence trajectories, mentor exits, betrayal flips, and Act-II isolation. All code, tests, and figure generation scripts are reproducible via \texttt{uv run python scripts/run\_study.py}.
+
+\begin{table}[t]
+    \centering
+    \caption{Quantitative evaluation of NarrativeTGN on the held-out 54-film test split.}
+    \label{tab:results}
+    \begin{tabular}{lc}
+        \toprule
+        \textbf{Metric} & \textbf{Value} \\
+        \midrule
+        Initial Multi-Task Loss (Epoch 1) & $0.1845$ \\
+        Final Multi-Task Loss (Epoch 25) & $0.0523$ \\
+        Held-Out Genre Classification Accuracy & $100.0\%$ \\
+        Next-Scene Edge Sign Prediction Accuracy & $98.23\%$ \\
+        Mean Narrative Coherence Score ($\mathcal{C}$) & $-0.0596$ \\
+        \bottomrule
+    \end{tabular}
+\end{table}
+
+Figure~\ref{fig:curves} shows the multi-task training convergence alongside the learned character valence trajectories across normalized narrative time $\tau$, clearly separating tragic decay, comedic U-shaped recovery, and thriller mid-act tension. Figure~\ref{fig:motifs} visualizes the extracted temporal motif density across genres, confirming that betrayal triangles concentrate in thrillers, mentor handoffs in dramas/sci-fi/tragedies, and reconciliation arcs in comedies.
+
+\begin{figure}[t]
+    \centering
+    \includegraphics[width=\linewidth]{figures/training_and_genre_curves.png}
+    \caption{Left: NarrativeTGN multi-task loss convergence over 25 epochs. Right: Mean character valence trajectories across normalized narrative time $\tau \in [0,1]$ by genre.}
+    \label{fig:curves}
+\end{figure}
+
+\begin{figure}[t]
+    \centering
+    \includegraphics[width=0.85\linewidth]{figures/motif_heatmap.png}
+    \caption{Mean temporal narrative motif density per film across all six genres.}
+    \label{fig:motifs}
+\end{figure}
+
+\section{Discussion, Limitations, and Future Work}
+\paragraph{Limitations.}
+Our current experimental benchmark uses a synthetic multi-genre generator to validate the end-to-end architecture, motif miner, and conditioning compiler without copyright-encumbered screenplay distribution. Scaling to real IMDb + screenplay corpora (such as MovieSum~\cite{saxena2024moviesum} and STAGE~\cite{tian2026stage}) requires automated character coreference resolution and robust off-screen state inference. Furthermore, IMDb-centric corpora carry Western three-act structural biases; multi-cultural cinema (e.g., \emph{kish\=otenketsu} four-act structures) motivates replacing fixed act boundaries with learned phase-segmentation heads.
+
+\paragraph{Future Directions.}
+Key next steps include: (1) aligning public IMDb TSVs with open screenplay datasets to train a PyTorch Geometric backbone at scale; (2) counterfactual edge-intervention studies to measure causal sensitivity of endings; and (3) integrating Entity-Memory Tokens directly into open-weight multi-shot video diffusion models.
+
+\section{Conclusion}
+We presented \textbf{NarrativeGraph}, a temporal attributed character-relationship graph framework and \textbf{NarrativeTGN} architecture that unifies IMDb entity metadata with evolving scene-level social dynamics. By learning genre semantics, mining interpretable ``Movie DNA'' motifs, and compiling character trajectories into video-conditioning tokens and narrative critic scores, this work lays a concrete foundation for structurally coherent, feature-length generative cinema.
+
+\printbibliography
+\end{document}
