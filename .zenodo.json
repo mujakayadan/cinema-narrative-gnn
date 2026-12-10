@@ -1,0 +1,30 @@
+{
+  "title": "NarrativeGraph: Temporal Attributed Character-Relationship Graph Neural Networks for Cinema Modeling and Long-Form Video Conditioning",
+  "upload_type": "publication",
+  "publication_type": "preprint",
+  "description": "Feature-length films derive their emotional resonance and genre identity from how character attributes and interpersonal relationships evolve across acts. We formalize cinema as a sequence of scene-indexed, signed, heterogeneous character graphs aligned with IMDb entity metadata, and introduce NarrativeTGN, a Temporal Graph Neural Network combining per-character recurrent memory with signed relational message passing, normalized narrative-phase encoding, and an optional learned phase-segmentation head. We evaluate five ablation variants and counterfactual Act-II edge-flip interventions across both a synthetic 180-film benchmark and 2,119 real IMDb-aligned MovieSum screenplays, and specify a JSON-Schema-validated EntityMemoryToken and RelationalSpatialConstraint conditioning protocol with a Narrative Critic achieving AUROC 1.0000 against continuity-broken edge flips.",
+  "creators": [
+    {
+      "name": "Kayadan, Muja"
+    }
+  ],
+  "keywords": [
+    "Graph Neural Networks",
+    "Temporal Graphs",
+    "Computational Narrative",
+    "Video Conditioning",
+    "IMDb",
+    "Screenplay Analysis"
+  ],
+  "license": "mit",
+  "access_right": "open",
+  "version": "1.0.0",
+  "doi": "10.5281/zenodo.25064401",
+  "related_identifiers": [
+    {
+      "identifier": "https://github.com/mujakayadan/cinema-narrative-gnn",
+      "relation": "isSupplementTo",
+      "scheme": "url"
+    }
+  ]
+}
