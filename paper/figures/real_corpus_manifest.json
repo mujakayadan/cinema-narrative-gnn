@@ -1,0 +1,42 @@
+{
+  "records_seen": 2200,
+  "total_films": 2119,
+  "imdb_indexed_titles": 71532,
+  "extraction_mode": "heuristic",
+  "splits": {
+    "train": {
+      "count": 1483,
+      "genres": {
+        "thriller": 323,
+        "drama": 319,
+        "heist": 300,
+        "tragedy": 31,
+        "comedy": 348,
+        "scifi": 162
+      }
+    },
+    "val": {
+      "count": 318,
+      "genres": {
+        "thriller": 69,
+        "drama": 69,
+        "heist": 64,
+        "tragedy": 7,
+        "comedy": 74,
+        "scifi": 35
+      }
+    },
+    "test": {
+      "count": 318,
+      "genres": {
+        "thriller": 69,
+        "drama": 69,
+        "heist": 64,
+        "tragedy": 7,
+        "comedy": 74,
+        "scifi": 35
+      }
+    }
+  },
+  "seed": 42
+}

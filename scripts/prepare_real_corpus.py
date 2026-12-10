@@ -10,6 +10,7 @@ import json
 import logging
 from pathlib import Path
 import random
+import re
 import shutil
 import sys
 from typing import Any
@@ -205,13 +206,68 @@ def iter_screenplay_records(
     except json.JSONDecodeError:
         pass
 
-    for line in full_text.splitlines():
+    for line in full_text.split("\n"):
         stripped = line.strip()
         if not stripped:
             continue
         item = json.loads(stripped)
         if isinstance(item, dict):
             yield item
+
+
+_MOVIESUM_XML_TAG_RE = re.compile(
+    r"<(stage_direction|scene_description|character|dialogue)>(.*?)</\1>",
+    re.DOTALL,
+)
+_SCENE_HEADING_RE = re.compile(r"^(?:INT|EXT|INT\./EXT|EXT\./INT|I/E)[.\s]", re.IGNORECASE)
+
+
+def _moviesum_xml_to_fountain(xml_text: str) -> str:
+    """Convert MovieSum XML ``<script><scene>...`` markup into standard Fountain text."""
+    scenes = xml_text.split("<scene>")
+    out_scenes: list[str] = []
+    for idx, sc in enumerate(scenes[1:], 1):
+        sc = sc.split("</scene>", 1)[0]
+        parts = _MOVIESUM_XML_TAG_RE.findall(sc)
+        lines: list[str] = []
+        has_heading = False
+        for tag, content in parts:
+            cleaned = " ".join(content.strip().split())
+            if not cleaned:
+                continue
+            if tag == "stage_direction":
+                if _SCENE_HEADING_RE.match(cleaned):
+                    has_heading = True
+                    lines.append(f"\n{cleaned.upper()}\n")
+                else:
+                    lines.append(cleaned)
+            elif tag == "character":
+                lines.append(f"\n{cleaned.upper()}")
+            elif tag == "dialogue":
+                lines.append(f"{cleaned}\n")
+            elif tag == "scene_description":
+                lines.append(f"{cleaned}\n")
+        if not has_heading and lines:
+            lines.insert(0, f"\nINT. SCENE {idx} - DAY\n")
+        if lines:
+            out_scenes.append("\n".join(lines))
+    return "\n\n".join(out_scenes)
+
+
+def _normalize_screenplay_record(record: dict[str, Any]) -> dict[str, Any]:
+    """Normalize MovieSum XML scripts and movie_name_YYYY titles before parsing."""
+    raw_script = record.get("script")
+    needs_xml = isinstance(raw_script, str) and "<scene>" in raw_script
+    needs_title = not record.get("title") and isinstance(record.get("movie_name"), str)
+    if not needs_xml and not needs_title:
+        return record
+    updated = dict(record)
+    if needs_xml:
+        updated["script"] = _moviesum_xml_to_fountain(raw_script)
+    if needs_title:
+        movie_name = str(record["movie_name"])
+        updated["title"] = re.sub(r"_\d{4}$", "", movie_name).strip() or movie_name
+    return updated
 
 
 def _find_imdb_file(data_dir: Path, filename: str) -> Path | None:
@@ -400,6 +456,7 @@ def prepare_corpus(
         allowed_root = data_dir if str(sp_file).startswith(str(data_dir)) else sp_file.parent
         for record in iter_screenplay_records(sp_file, allowed_root=allowed_root):
             records_seen += 1
+            record = _normalize_screenplay_record(record)
             if extractor is not None:
                 film = extractor.extract_film(record, imdb_index=imdb_index)
             else:
