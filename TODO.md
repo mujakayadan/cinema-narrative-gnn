@@ -160,5 +160,5 @@ Follow `research-paper-publisher` workflow: pre-reserve Zenodo DOI, stamp `paper
 
 **Acceptance criteria**
 
-- [ ] `paper/main.pdf` embeds the live Zenodo DOI and compiles with zero warnings.
-- [ ] `mujakayadan/blog` `importedPapersIntegrity.test.mjs` passes with the imported paper.
+- [x] `paper/main.pdf` embeds the live Zenodo DOI and compiles with zero warnings.
+- [x] `mujakayadan/blog` `importedPapersIntegrity.test.mjs` passes with the imported paper.
