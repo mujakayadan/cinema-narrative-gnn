@@ -1,0 +1,215 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/mujakayadan/cinema-narrative-gnn/schemas/video_conditioning_plan.v1.json",
+  "title": "VideoConditioningPlan",
+  "description": "Versioned v1 contract for scene-by-scene EntityMemoryToken and RelationalSpatialConstraint video conditioning plans produced by NarrativeTGN.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "imdb_title_id",
+    "title",
+    "genre",
+    "coherence_score",
+    "frames"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "1.0.0",
+      "description": "Semantic version of the VideoConditioningPlan JSON contract."
+    },
+    "imdb_title_id": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Canonical IMDb title identifier (e.g., tt0133093) or synthetic film identifier."
+    },
+    "title": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Human-readable film title."
+    },
+    "genre": {
+      "$ref": "#/$defs/Genre"
+    },
+    "coherence_score": {
+      "type": "number",
+      "description": "Narrative Critic C(G) score (mean next-scene edge-sign log-likelihood)."
+    },
+    "frames": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/SceneConditioningFrame"
+      },
+      "description": "Ordered sequence of scene-level conditioning frames."
+    }
+  },
+  "$defs": {
+    "Genre": {
+      "type": "string",
+      "enum": [
+        "thriller",
+        "drama",
+        "heist",
+        "tragedy",
+        "comedy",
+        "scifi"
+      ],
+      "description": "Primary narrative genre modeled by NarrativeTGN."
+    },
+    "EdgeType": {
+      "type": "string",
+      "enum": [
+        "ally",
+        "rival",
+        "mentor",
+        "deception",
+        "kinship",
+        "neutral"
+      ],
+      "description": "Typed interpersonal relationship category between characters."
+    },
+    "EntityMemoryToken": {
+      "title": "EntityMemoryToken",
+      "description": "Persistent character identity and latent narrative state token for multi-shot video diffusion conditioning.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "character_id",
+        "archetype",
+        "valence",
+        "agency",
+        "latent_state"
+      ],
+      "properties": {
+        "character_id": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Persistent character identifier consistent across all scenes in the film."
+        },
+        "archetype": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Narrative role archetype (e.g., protagonist, mentor, ally, antagonist, wildcard)."
+        },
+        "valence": {
+          "type": "number",
+          "minimum": -1.0,
+          "maximum": 1.0,
+          "description": "Emotional valence of the character in this scene, bounded in [-1, 1]."
+        },
+        "agency": {
+          "type": "number",
+          "minimum": 0.0,
+          "maximum": 1.0,
+          "description": "Narrative agency / initiative of the character in this scene, bounded in [0, 1]."
+        },
+        "latent_state": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "number"
+          },
+          "description": "Truncated recurrent GRU entity-memory vector from NarrativeTGN."
+        }
+      }
+    },
+    "RelationalSpatialConstraint": {
+      "title": "RelationalSpatialConstraint",
+      "description": "Camera framing, blocking, and gaze constraint derived from a directed signed relationship edge.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "source_id",
+        "target_id",
+        "relationship",
+        "sign",
+        "framing_directive"
+      ],
+      "properties": {
+        "source_id": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Source character identifier."
+        },
+        "target_id": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Target character identifier."
+        },
+        "relationship": {
+          "$ref": "#/$defs/EdgeType"
+        },
+        "sign": {
+          "type": "integer",
+          "enum": [
+            -1,
+            1
+          ],
+          "description": "Signed interpersonal polarity: +1 (cooperative) or -1 (adversarial)."
+        },
+        "framing_directive": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Cinematographic framing/blocking directive derived from relationship type, sign, and power asymmetry."
+        }
+      }
+    },
+    "SceneConditioningFrame": {
+      "title": "SceneConditioningFrame",
+      "description": "Scene-level conditioning packet aligning EntityMemoryTokens and RelationalSpatialConstraints to narrative time.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "scene_index",
+        "narrative_time",
+        "act",
+        "scene_tension",
+        "entity_tokens",
+        "spatial_constraints"
+      ],
+      "properties": {
+        "scene_index": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Zero-based scene index within the film."
+        },
+        "narrative_time": {
+          "type": "number",
+          "minimum": 0.0,
+          "maximum": 1.0,
+          "description": "Normalized narrative time tau in [0, 1]."
+        },
+        "act": {
+          "type": "integer",
+          "enum": [
+            1,
+            2,
+            3
+          ],
+          "description": "Three-act narrative phase (1, 2, or 3)."
+        },
+        "scene_tension": {
+          "type": "number",
+          "minimum": 0.0,
+          "maximum": 1.0,
+          "description": "Normalized dramatic tension score in [0, 1]."
+        },
+        "entity_tokens": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/EntityMemoryToken"
+          },
+          "description": "Active EntityMemoryToken packets for characters present in the scene."
+        },
+        "spatial_constraints": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/RelationalSpatialConstraint"
+          },
+          "description": "Relational spatial and camera blocking constraints active in the scene."
+        }
+      }
+    }
+  }
+}

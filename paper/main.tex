@@ -18,7 +18,7 @@
 \maketitle
 
 \begin{abstract}
-Feature-length films derive their emotional resonance and genre identity not from isolated visual frames, but from how character attributes and interpersonal relationships evolve across acts. While recent long-video generation systems synthesize multi-shot sequences, they lack an explicit, persistent world-model of narrative causality, leading to character drift, relationship amnesia, and incoherent middle acts. In this paper, we formalize cinema as a sequence of scene-indexed, signed, heterogeneous character graphs aligned with IMDb entity metadata, and introduce \textbf{NarrativeTGN}, a Temporal Graph Neural Network that combines per-character recurrent memory with signed relational message passing and normalized narrative-phase encoding ($\tau = t/T \in [0,1]$). Beyond genre classification and next-scene relationship sign prediction, we show how NarrativeTGN enables (i) \emph{temporal motif and ``Favorite Movie DNA'' mining} to retrieve structurally analogous films across genres, and (ii) a \emph{three-year conditioning bridge} that compiles predicted scene graphs into persistent entity-memory tokens and spatial framing constraints for future full-length video generators, alongside a differentiable narrative critic. We release an open-source reference implementation and synthetic multi-genre benchmark demonstrating strong genre separation, edge-sign forecasting, and motif-level interpretability.
+Feature-length films derive their emotional resonance and genre identity not from isolated visual frames, but from how character attributes and interpersonal relationships evolve across acts. While recent long-video generation systems synthesize multi-shot sequences, they lack an explicit, persistent world-model of narrative causality, leading to character drift, relationship amnesia, and incoherent middle acts. In this paper, we formalize cinema as a sequence of scene-indexed, signed, heterogeneous character graphs aligned with IMDb entity metadata, and introduce \textbf{NarrativeTGN}, a Temporal Graph Neural Network that combines per-character recurrent memory with signed relational message passing and normalized narrative-phase encoding ($\tau = t/T \in [0,1]$) with an optional learned phase-segmentation head. Beyond genre classification and next-scene relationship sign prediction, we show how NarrativeTGN enables (i) \emph{temporal motif and ``Favorite Movie DNA'' mining} to retrieve structurally analogous films across genres, and (ii) a \emph{JSON-Schema-validated conditioning bridge} that compiles predicted scene graphs into persistent entity-memory tokens, multi-shot video diffusion prompts, and a quantitative narrative critic $\mathcal{C}(G^{(F)})$. We evaluate PyTorch ablations and counterfactual Act-II edge-flip interventions across both a 180-film synthetic benchmark (RTX~6000~Ada GPU) and a 2,119-film real IMDb-aligned MovieSum corpus, demonstrating 5$\times$--8$\times$ higher causal sensitivity for signed over unsigned channels on real screenplays, accuracy gains from learned phase segmentation ($30.82\%$ vs.\ $27.99\%$), and statistically significant continuity-break rejection by the Narrative Critic (combined $\text{AUROC} = 1.0000$, $p = 3.35 \times 10^{-26}$).
 \end{abstract}
 
 \section{Introduction}
@@ -94,19 +94,19 @@ Beyond black-box embeddings, filmmakers and analysts benefit from interpretable 
 Concatenating motif counts with act-wise mean valence, tension, and cooperative edge ratios yields a normalized \textbf{Narrative DNA} vector $\mathbf{d}_F$, enabling cosine-similarity retrieval of structurally kindred films from a user's favorites.
 
 \section{The Three-Year Bridge: Conditioning Full-Length Video Synthesis}
-When generative video models scale to feature-length runtimes, generating frames autoregressively from text prompts alone will fail due to identity drift and plot amnesia. We propose a three-tier hierarchical conditioning interface implemented in \texttt{video\_conditioning.py}:
+When generative video models scale to feature-length runtimes, generating frames autoregressively from text prompts alone will fail due to identity drift and plot amnesia. We implement a three-tier hierarchical conditioning interface in \texttt{video\_conditioning.py} and \texttt{conditioning\_adapter.py}, governed by a versioned JSON Schema Draft~2020-12 contract (\texttt{video\_conditioning\_plan.v1.json}, schema version~\texttt{1.0.0}):
 \begin{enumerate}
-    \item \textbf{Macro Graph Planning:} Given a target genre, cast size, and desired motifs (e.g., ``Heist ensemble with a late betrayal''), NarrativeTGN rolls out or validates a complete scene-graph sequence $\hat{G}_{1:T}$.
-    \item \textbf{Entity-Memory Token Binding:} Each active node $v_i$ at scene $t$ exports an \emph{Entity-Memory Token} containing its persistent character ID, archetype, valence, agency, and truncated latent state $\mathbf{m}_i(t)$. Video diffusion cross-attention layers bind visual appearance embeddings to character IDs rather than transient prompt text.
-    \item \textbf{Relational Spatial and Gaze Constraints:} Each edge $e_{ij}(t)$ compiles into camera blocking directives (e.g., \emph{shot-reverse-shot high-contrast opposition} for $s_{ij} = -1$, \emph{split-focus asymmetric over-shoulder} for \texttt{deception}, or \emph{elevated two-shot} for high power asymmetry), translating graph topology directly into visual grammar.
+    \item \textbf{Macro Graph Planning:} Given a target genre, cast size, and desired motifs (e.g., ``Heist ensemble with a late betrayal''), NarrativeTGN rolls out or validates a complete scene-graph sequence $\hat{G}_{1:T}$ and gates export on the Narrative Critic score $\mathcal{C}(G^{(F)})$.
+    \item \textbf{Entity-Memory Token Binding:} Each active node $v_i$ at scene $t$ exports an \emph{Entity-Memory Token} containing its persistent character ID, archetype, bounded valence ($\in [-1,1]$), agency ($\in [0,1]$), and truncated latent state $\mathbf{m}_i(t)$. Our multi-shot prompt adapter compiles these tokens into cross-attention entity-ID bindings with shot-to-shot continuity carryover metadata for open-weight video diffusion pipelines (Wan~2.1, LTX-Video, and Diffusers).
+    \item \textbf{Relational Spatial and Gaze Constraints:} Each edge $e_{ij}(t)$ compiles into camera blocking directives (e.g., \emph{shot-reverse-shot high-contrast opposition} for $s_{ij} = -1$, \emph{split-focus asymmetric over-shoulder} for \texttt{deception}, or \emph{elevated two-shot} for high power asymmetry) paired with anti-drift negative prompts, translating graph topology directly into visual grammar.
 \end{enumerate}
 
 \section{Experiments and Results}
-We evaluate our reference implementation on a synthetic 180-film, 6-genre corpus ($126$ train / $54$ test films, $18$ scenes per film) designed to test genre-specific valence trajectories, mentor exits, betrayal flips, and Act-II isolation. All code, tests, and figure generation scripts are reproducible via \texttt{uv run python scripts/run\_study.py}.
+We first evaluate our NumPy reference implementation on a synthetic 180-film, 6-genre corpus ($126$ train / $54$ test films, $18$ scenes per film) designed to test genre-specific valence trajectories, mentor exits, betrayal flips, and Act-II isolation. All code, tests, and figure generation scripts are reproducible via \texttt{uv run python scripts/run\_study.py}.
 
 \begin{table}[t]
     \centering
-    \caption{Quantitative evaluation of NarrativeTGN on the held-out 54-film test split.}
+    \caption{Quantitative evaluation of reference NarrativeTGN on the held-out 54-film synthetic test split.}
     \label{tab:results}
     \begin{tabular}{lc}
         \toprule
@@ -137,12 +137,60 @@ Figure~\ref{fig:curves} shows the multi-task training convergence alongside the 
     \label{fig:motifs}
 \end{figure}
 
+\subsection{Real-Corpus Scaling (2,119 IMDb + MovieSum Films) and Ablation Study}
+To test NarrativeTGN beyond synthetic trajectories, we built a streaming real-film ingestion CLI (\texttt{prepare\_real\_corpus.py}) aligning public IMDb TSV metadata ($71{,}532$ indexed feature titles with $\ge 500$ votes) against full-length screenplays from \emph{MovieSum}~\cite{saxena2024moviesum}. After XML-to-Fountain normalization and minimum-scene filtering ($\ge 8$ scenes), $2{,}119$ of $2{,}200$ MovieSum films are retained and stratified into $1{,}483$ train, $318$ validation, and $318$ held-out test films (median $129$ scenes/film, mean $136.8$ scenes/film).
+
+We compare five PyTorch \texttt{TorchNarrativeTGN} variants ($19{,}883$ parameters each) on both the 180-film synthetic benchmark (NVIDIA RTX~6000~Ada GPU, 30 epochs) and the 2,119-film real IMDb+MovieSum corpus (10 epochs): (1)~\emph{Static GNN} (no temporal memory), (2)~\emph{Unsigned TGN} (single message channel ignoring edge polarity), (3)~\emph{No Act-Phase TGN} (disabling $\phi(\tau)$), (4)~\emph{Full NarrativeTGN}, and (5)~\emph{Full NarrativeTGN + Learned Phase Head} (replacing fixed act boundaries with a learned 3-act phase predictor). For each model, we also run a \emph{counterfactual Act-II edge-flip} intervention flipping every Act-II relationship sign ($2{,}085$ edges on synthetic test; $50{,}540$ edges on real test) and measuring the resulting genre-distribution KL divergence and predicted-genre flip rate.
+
+\begin{table}[t]
+    \centering
+    \small
+    \setlength{\tabcolsep}{4pt}
+    \caption{PyTorch \texttt{TorchNarrativeTGN} ablations and counterfactual Act-II edge-flip sensitivity across the 180-film synthetic benchmark (RTX~6000~Ada CUDA, 54 test films) and the 2,119-film real IMDb+MovieSum corpus (318 test films, 50,540 flipped Act-II edges).}
+    \label{tab:ablations}
+    \begin{tabular}{lcccccccc}
+        \toprule
+        & \multicolumn{4}{c}{\textbf{Synthetic (180 Films, CUDA)}} & \multicolumn{4}{c}{\textbf{Real IMDb+MovieSum (2,119 Films)}} \\
+        \cmidrule(lr){2-5} \cmidrule(lr){6-9}
+        \textbf{Variant} & \textbf{Genre} & \textbf{Edge} & \textbf{CF KL} & \textbf{CF Flip} & \textbf{Genre} & \textbf{Edge} & \textbf{CF KL} & \textbf{CF Flip} \\
+        \midrule
+        Static GNN & $83.3\%$ & $97.0\%$ & $12.71$ & $83.3\%$ & $31.45\%$ & $86.72\%$ & $0.074$ & $44.3\%$ \\
+        Unsigned TGN & $100.0\%$ & $99.6\%$ & $0.09$ & $5.6\%$ & $28.30\%$ & $78.44\%$ & $0.014$ & $7.9\%$ \\
+        No Act-Phase TGN & $100.0\%$ & $99.6\%$ & $7.19$ & $66.7\%$ & $28.62\%$ & $78.44\%$ & $0.162$ & $53.8\%$ \\
+        Full NarrativeTGN & $100.0\%$ & $99.7\%$ & $5.59$ & $66.7\%$ & $27.99\%$ & $78.47\%$ & $0.117$ & $37.7\%$ \\
+        Full + Learned Phase & $100.0\%$ & $99.8\%$ & $6.78$ & $66.7\%$ & $30.82\%$ & $78.44\%$ & $0.079$ & $27.4\%$ \\
+        \bottomrule
+    \end{tabular}
+\end{table}
+
+Table~\ref{tab:ablations} highlights three empirical findings. First, on the synthetic benchmark, temporal memory lifts genre accuracy from $83.3\%$ (Static GNN) to $100.0\%$ across all TGN variants, with Full NarrativeTGN + Learned Phase achieving the highest edge-sign accuracy ($99.8\%$) and coherence ($\mathcal{C} = -0.007$). Second, \emph{signed message channels are essential for causal sensitivity}: when Act-II edges are counterfactually flipped, the Unsigned TGN barely responds ($\text{KL} = 0.09$, $5.6\%$ genre flip on synthetic; $\text{KL} = 0.014$, $7.9\%$ flip, $0.0\%$ Act-III edge flip on real films), whereas Full NarrativeTGN exhibits $8.3\times$ higher KL shift on real films ($0.117$ vs.\ $0.014$) and $4.8\times$ higher genre flip rate ($37.7\%$ vs.\ $7.9\%$). Third, on the 2,119-film real corpus, all variants substantially outperform the 6-class uniform baseline ($16.7\%$) and majority-class comedy baseline ($23.3\%$) from pure lexicon-heuristic graphs alone, and adding the learned phase-segmentation head improves temporal genre accuracy from $27.99\%$ to $30.82\%$ ($+2.83$ percentage points).
+
+\subsection{Narrative Critic Continuity-Rejection Benchmark}
+To verify that the Narrative Critic $\mathcal{C}(G^{(F)})$ can gate downstream video generation against narrative breaks, we benchmarked $\mathcal{C}$ on $36$ held-out films (\texttt{scripts/validate\_video\_conditioning.py}) against two continuity-breaking perturbations: (1)~\emph{random scene shuffling} along normalized narrative time $\tau$, and (2)~\emph{random Act-II/III edge-sign flipping} ($p_{\text{flip}} = 0.75$). Coherent films achieve mean $\mathcal{C} = -0.0615 \pm 0.0628$.
+
+\begin{table}[t]
+    \centering
+    \caption{Narrative Critic $\mathcal{C}(G^{(F)})$ continuity-rejection benchmark across 36 held-out films (coherent mean $\mathcal{C} = -0.0615 \pm 0.0628$). Paired $t$-statistics and two-sided $p$-values test coherent vs.\ perturbed scores.}
+    \label{tab:critic}
+    \begin{tabular}{lccccc}
+        \toprule
+        \textbf{Perturbation} & \textbf{Perturbed $\mathcal{C}$} & \textbf{Margin $\Delta\mathcal{C}$} & \textbf{AUROC} & \textbf{Paired $t$} & \textbf{$p$-value} \\
+        \midrule
+        Scene Shuffling & $-0.1526$ & $+0.0911$ & $0.6813$ & $4.12$ & $2.17 \times 10^{-4}$ \\
+        Act-II/III Edge-Sign Flip & $-1.7823$ & $+1.7208$ & $1.0000$ & $34.87$ & $8.93 \times 10^{-29}$ \\
+        Combined Perturbation & $-0.9675$ & $+0.9060$ & $1.0000$ & $29.27$ & $3.35 \times 10^{-26}$ \\
+        \bottomrule
+    \end{tabular}
+\end{table}
+
+As reported in Table~\ref{tab:critic}, $\mathcal{C}(G^{(F)})$ rejects $100\%$ of perturbed films across both perturbation modes (rejection rate $= 1.0000$), separating coherent sequences from shuffled scenes with $p = 2.17 \times 10^{-4}$ ($\text{AUROC} = 0.6813$) and from Act-II/III polarity inversions with perfect separation ($\text{AUROC} = 1.0000$, $p = 8.93 \times 10^{-29}$, combined margin $+0.9060$).
+
 \section{Discussion, Limitations, and Future Work}
 \paragraph{Limitations.}
-Our current experimental benchmark uses a synthetic multi-genre generator to validate the end-to-end architecture, motif miner, and conditioning compiler without copyright-encumbered screenplay distribution. Scaling to real IMDb + screenplay corpora (such as MovieSum~\cite{saxena2024moviesum} and STAGE~\cite{tian2026stage}) requires automated character coreference resolution and robust off-screen state inference. Furthermore, IMDb-centric corpora carry Western three-act structural biases; multi-cultural cinema (e.g., \emph{kish\=otenketsu} four-act structures) motivates replacing fixed act boundaries with learned phase-segmentation heads.
+While scaling to $2{,}119$ real IMDb-aligned MovieSum films validates end-to-end ingestion and counterfactual causal sensitivity, lexicon-heuristic genre accuracy on real screenplays ($\approx 31\%$) remains far below synthetic performance ($100\%$) and slightly favors static pooling ($31.45\%$) over fixed-act recurrent TGN ($27.99\%$). Two concrete bottlenecks explain this gap: (1) keyword-based dialogue sentiment produces noisy scene-to-scene edge signs that obscure subtle dramatic turns such as covert deception, and (2) unbatched per-scene Python loops incur high CUDA kernel-launch overhead on long screenplays (averaging $136.8$ scenes/film, making unbatched CPU execution $5.3\times$ faster per epoch than unbatched CUDA). Conversely, our ablations confirm that signed message channels provide a $5\times$--$8\times$ counterfactual sensitivity advantage over unsigned channels on real films, and that replacing fixed Western three-act boundaries with a learned phase-segmentation head recovers $+2.83$ percentage points ($30.82\%$ vs.\ $27.99\%$) on real multi-genre screenplays.
 
 \paragraph{Future Directions.}
-Key next steps include: (1) aligning public IMDb TSVs with open screenplay datasets to train a PyTorch Geometric backbone at scale; (2) counterfactual edge-intervention studies to measure causal sensitivity of endings; and (3) integrating Entity-Memory Tokens directly into open-weight multi-shot video diffusion models.
+Key next steps include: (1) running our LLM extractor (\texttt{LLMScreenplayExtractor}) with local vLLM inference (e.g., Qwen2.5-14B/32B-Instruct-AWQ on RTX~6000~Ada) to replace lexicon heuristics with contextual coreference and signed-relation extraction across all $2{,}119$ films; (2) vectorizing scene-level sparse message passing for batched GPU throughput; and (3) coupling our JSON-Schema-validated \texttt{EntityMemoryToken} multi-shot prompt adapter directly to Wan~2.1 and LTX-Video cross-attention layers for end-to-end visual continuity evaluation.
 
 \section{Conclusion}
 We presented \textbf{NarrativeGraph}, a temporal attributed character-relationship graph framework and \textbf{NarrativeTGN} architecture that unifies IMDb entity metadata with evolving scene-level social dynamics. By learning genre semantics, mining interpretable ``Movie DNA'' motifs, and compiling character trajectories into video-conditioning tokens and narrative critic scores, this work lays a concrete foundation for structurally coherent, feature-length generative cinema.

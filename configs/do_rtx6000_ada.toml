@@ -1,0 +1,148 @@
+# DigitalOcean 1x NVIDIA RTX 6000 Ada (48 GB VRAM, $1.57/hr) and local RTX 5070 (12 GB VRAM)
+# configuration for cinema-narrative-gnn:
+#   - M2: vLLM screenplay entity/relationship extraction (Qwen2.5-AWQ)
+#   - M3: PyTorch TorchNarrativeTGN training and counterfactual ablations
+#   - M4: Multi-shot video conditioning (Wan 2.1 / LTX-Video) & Narrative Critic validation
+#
+# Launch on DigitalOcean GPU Droplet:
+#   ./scripts/do_gpu_launch.sh all
+#
+# IMPORTANT: DigitalOcean bills GPU Droplets even when powered off.
+# Copy out runs/ and data/ and destroy the Droplet immediately when finished.
+
+[run]
+name = "cinema-narrative-gnn-rtx6000-ada"
+seed = 42
+data_dir = "data/raw"
+corpus_dir = "data/real_corpus"
+output_dir = "runs/do_rtx6000_ada"
+
+[hardware.do_rtx6000_ada]
+gpu_name = "NVIDIA RTX 6000 Ada Generation"
+vram_gb = 48
+droplet_size = "gpu-6000adax1-48gb"
+region = "tor1"
+hourly_cost_usd = 1.57
+precision = "bf16"
+cuda_alloc_conf = "expandable_segments:True"
+
+[hardware.local_rtx5070]
+gpu_name = "NVIDIA GeForce RTX 5070"
+vram_gb = 12
+usable_vram_gb = 10
+precision = "bf16"
+cuda_alloc_conf = "expandable_segments:True"
+
+[corpus]
+imdb_base_url = "https://datasets.imdbws.com/"
+imdb_files = [
+  "title.basics.tsv.gz",
+  "title.principals.tsv.gz",
+  "title.ratings.tsv.gz",
+]
+screenplay_sources = ["moviesum", "stage"]
+data_dir = "data/raw"
+out_dir = "data/real_corpus"
+train_ratio = 0.70
+val_ratio = 0.15
+test_ratio = 0.15
+min_scenes = 6
+seed = 42
+
+[llm_extraction]
+# Primary profile: 1x RTX 6000 Ada (48 GB VRAM) running local OpenAI-compatible vLLM.
+provider = "vllm"
+base_url = "http://127.0.0.1:8000/v1"
+model = "Qwen/Qwen2.5-32B-Instruct-AWQ"
+fallback_model = "Qwen/Qwen2.5-14B-Instruct-AWQ"
+quantization = "awq"
+dtype = "half"
+tensor_parallel_size = 1
+gpu_memory_utilization = 0.85
+max_model_len = 16384
+max_num_seqs = 16
+temperature = 0.1
+max_tokens = 2048
+timeout_seconds = 60
+max_retries = 2
+
+[llm_extraction.local_rtx5070]
+# Local workstation profile: 1x RTX 5070 (12 GB VRAM, WDDM headroom reserved).
+provider = "vllm"
+base_url = "http://127.0.0.1:8000/v1"
+model = "Qwen/Qwen2.5-7B-Instruct-AWQ"
+quantization = "awq"
+dtype = "half"
+tensor_parallel_size = 1
+gpu_memory_utilization = 0.78
+max_model_len = 8192
+max_num_seqs = 4
+temperature = 0.1
+max_tokens = 1536
+timeout_seconds = 60
+max_retries = 2
+
+[training]
+# Primary profile: PyTorch TorchNarrativeTGN on 1x RTX 6000 Ada (48 GB VRAM).
+device = "cuda"
+precision = "bf16"
+hidden_dim = 64
+batch_size = 32
+epochs = 50
+learning_rate = 1e-3
+weight_decay = 1e-4
+grad_clip_norm = 1.0
+edge_loss_weight = 0.5
+use_learned_phase = true
+seed = 42
+checkpoint_dir = "runs/do_rtx6000_ada/checkpoints"
+results_path = "runs/do_rtx6000_ada/results_m3.json"
+
+[training.local_rtx5070]
+# Local workstation profile: PyTorch TorchNarrativeTGN on 1x RTX 5070 (12 GB VRAM).
+device = "cuda"
+precision = "bf16"
+hidden_dim = 48
+batch_size = 16
+epochs = 40
+learning_rate = 1e-3
+weight_decay = 1e-4
+grad_clip_norm = 1.0
+edge_loss_weight = 0.5
+use_learned_phase = true
+seed = 42
+checkpoint_dir = "runs/local_rtx5070/checkpoints"
+results_path = "runs/local_rtx5070/results_m3.json"
+
+[video_conditioning]
+default_backend = "wan2.1"
+schema_path = "schemas/video_conditioning_plan.v1.json"
+plan_out = "runs/do_rtx6000_ada/sample_plan.v1.json"
+benchmark_out = "runs/do_rtx6000_ada/critic_benchmark.json"
+critic_min_coherence = 0.70
+seed = 42
+
+[video_conditioning.wan21]
+model_id = "Wan-AI/Wan2.1-T2V-14B-Diffusers"
+local_rtx5070_model_id = "Wan-AI/Wan2.1-T2V-1.3B-Diffusers"
+num_frames = 81
+fps = 16
+height = 480
+width = 832
+num_inference_steps = 40
+guidance_scale = 5.0
+dtype = "bf16"
+enable_cpu_offload = false
+local_rtx5070_cpu_offload = true
+
+[video_conditioning.ltx_video]
+model_id = "Lightricks/LTX-Video"
+num_frames = 97
+fps = 24
+height = 512
+width = 768
+num_inference_steps = 35
+guidance_scale = 3.5
+dtype = "bf16"
+enable_cpu_offload = false
+local_rtx5070_cpu_offload = true
