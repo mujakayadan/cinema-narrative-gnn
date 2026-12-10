@@ -121,11 +121,12 @@ run_corpus() {
   local llm_args=()
   if [[ "${USE_LLM}" == "1" ]]; then
     start_vllm_server
-    llm_args+=(--llm-base-url "http://127.0.0.1:${VLLM_PORT}/v1")
+    llm_args+=(--llm-base-url "http://127.0.0.1:${VLLM_PORT}/v1" --llm-model "${VLLM_MODEL}")
   fi
 
   echo "Preparing real IMDb + MovieSum/STAGE corpus -> ${CORPUS_DIR}..."
   uv run python scripts/prepare_real_corpus.py \
+    --download \
     --data-dir "${DATA_DIR}" \
     --out-dir "${CORPUS_DIR}" \
     "${llm_args[@]}"
@@ -160,14 +161,17 @@ run_train() {
   esac
 
   echo "Running M3 PyTorch NarrativeTGN experiments (${train_args[*]})..."
-  uv run python scripts/run_m3_experiments.py "${train_args[@]}"
+  uv run python scripts/run_m3_experiments.py \
+    "${train_args[@]}" \
+    --out-dir "${OUT_DIR}/m3_experiments"
 }
 
 run_validate() {
   ensure_uv
   mkdir -p "${OUT_DIR}"
   echo "Running M4 video conditioning & Narrative Critic benchmark..."
-  uv run python scripts/validate_video_conditioning.py
+  uv run python scripts/validate_video_conditioning.py \
+    --output-dir "${OUT_DIR}/video_conditioning"
 }
 
 case "${MODE}" in
