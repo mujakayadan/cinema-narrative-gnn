@@ -109,8 +109,8 @@ Add an optional `torch`/`torch_geometric` backend in `src/cinema_narrative_gnn/p
 
 **Acceptance criteria**
 
-- [ ] PyG backend matches or exceeds NumPy reference accuracy on the synthetic benchmark.
-- [ ] Checkpoint save/load round-trip is covered by automated tests.
+- [x] PyG backend matches or exceeds NumPy reference accuracy on the synthetic benchmark.
+- [x] Checkpoint save/load round-trip is covered by automated tests.
 
 ### T-005 Run counterfactual edge perturbation and threat-model hardening
 
@@ -124,8 +124,8 @@ Implement counterfactual edge-flip evaluation (measuring genre and ending sensit
 
 **Acceptance criteria**
 
-- [ ] Counterfactual sensitivity metrics are logged and tabulated in `paper/main.tex`.
-- [ ] Input path traversal and untrusted deserialization checks pass in CI.
+- [x] Counterfactual sensitivity metrics are logged and tabulated in `paper/main.tex`.
+- [x] Input path traversal and untrusted deserialization checks pass in CI.
 
 ## E-04 Video conditioning adapter and publication
 
@@ -145,8 +145,8 @@ Define a versioned JSON schema (`schemas/video_conditioning_plan.v1.json`) for `
 
 **Acceptance criteria**
 
-- [ ] Exported conditioning plans validate against `video_conditioning_plan.v1.json`.
-- [ ] Narrative Critic $\mathcal{C}(G^{(F)})$ rejects synthetic continuity-broken sequences (random edge shuffling) with statistically significant margin over coherent sequences.
+- [x] Exported conditioning plans validate against `video_conditioning_plan.v1.json`.
+- [x] Narrative Critic $\mathcal{C}(G^{(F)})$ rejects synthetic continuity-broken sequences (random edge shuffling) with statistically significant margin over coherent sequences.
 
 ### T-007 Publish paper to mujakayadan/blog and mint Zenodo DOI
 

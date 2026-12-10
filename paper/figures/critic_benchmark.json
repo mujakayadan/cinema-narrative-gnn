@@ -1,0 +1,37 @@
+{
+  "schema_version": "1.0.0",
+  "num_films": 36,
+  "seed": 42,
+  "flip_prob": 0.75,
+  "coherent_mean": -0.061494,
+  "coherent_std": 0.062779,
+  "perturbations": {
+    "scene_shuffle": {
+      "perturbed_mean": -0.152627,
+      "perturbed_std": 0.188798,
+      "separation_margin": 0.091133,
+      "auroc": 0.681327,
+      "paired_t_stat": 4.124715,
+      "p_value": 0.0002173096,
+      "rejection_rate": 1.0
+    },
+    "act23_edge_sign_flip": {
+      "perturbed_mean": -1.782337,
+      "perturbed_std": 0.318943,
+      "separation_margin": 1.720843,
+      "auroc": 1.0,
+      "paired_t_stat": 34.873143,
+      "p_value": 8.932836e-29,
+      "rejection_rate": 1.0
+    }
+  },
+  "combined": {
+    "perturbed_mean": -0.967482,
+    "perturbed_std": 0.224829,
+    "separation_margin": 0.905988,
+    "auroc": 1.0,
+    "paired_t_stat": 29.274347,
+    "p_value": 3.349128e-26,
+    "rejection_rate": 1.0
+  }
+}

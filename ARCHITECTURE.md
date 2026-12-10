@@ -120,27 +120,27 @@ flowchart TB
   miner -->|"Motif matrix"| paper
 ```
 
-### Graph Builder (`src/cinema_narrative_gnn/schema.py`, `dataset.py`, `imdb_loader.py`, `screenplay_parser.py`)
+### Graph Builder (`src/cinema_narrative_gnn/schema.py`, `dataset.py`, `imdb_loader.py`, `screenplay_parser.py`, `llm_extractor.py`)
 
-- **Responsibility:** Defines `CharacterNode`, `RelationshipEdge`, `SceneGraph`, `FilmGraphSequence`, NetworkX conversion, synthetic corpus generation, streaming IMDb TSV entity indexing (`imdb_loader.py`), and unified MovieSum/STAGE screenplay parsing (`screenplay_parser.py`).
-- **Technology:** Python 3.11+, `numpy==2.2.4`, `networkx==3.4.2`.
+- **Responsibility:** Defines `CharacterNode`, `RelationshipEdge`, `SceneGraph`, `FilmGraphSequence`, NetworkX conversion, synthetic corpus generation, streaming IMDb TSV entity indexing (`imdb_loader.py`), unified MovieSum/STAGE screenplay parsing (`screenplay_parser.py`), JSONL corpus serialization (`save_corpus_jsonl`/`load_corpus_jsonl`), and optional OpenAI-compatible LLM relation extraction with heuristic fallback (`LLMScreenplayExtractor`).
+- **Technology:** Python 3.11+, `numpy==2.2.4`, `networkx==3.4.2`, stdlib `urllib.request`.
 - **Scaling unit:** Single-process streaming per film.
 
-### NarrativeTGN Engine (`src/cinema_narrative_gnn/model.py`)
+### NarrativeTGN Engine (`src/cinema_narrative_gnn/model.py`, `pyg_model.py`, `ablations.py`)
 
-- **Responsibility:** Signed relational message passing, per-character GRU memory, act-phase encoding, genre/edge-sign readout, and Narrative Critic $\mathcal{C}$.
-- **Technology:** Python + `numpy==2.2.4` (optional `torch==2.6.0` backend planned in `T-004`).
-- **Scaling unit:** Film-level sequence pass.
+- **Responsibility:** Signed relational message passing, per-character GRU memory, sinusoidal act-phase encoding $\phi(\tau)$ with optional learned 3-act phase head, genre/edge-sign readout, Narrative Critic $\mathcal{C}(G)$, ablation baselines (`static_gnn`, `unsigned_tgn`, `no_act_phase_tgn`, `full_narrative_tgn`), and Act-II counterfactual edge-flip evaluation (`run_counterfactual_edge_flip`).
+- **Technology:** Python + `numpy==2.2.4` reference backend and optional GPU/CPU PyTorch backend (`TorchNarrativeTGN` in `pyg_model.py`, `torch` optional extra, safe `weights_only=True` checkpoints).
+- **Scaling unit:** Film-level sequence pass (CPU) or mini-batch GPU training (CUDA RTX 5070 / RTX 6000 Ada).
 
 ### Motif & DNA Miner (`src/cinema_narrative_gnn/motifs.py`)
 
 - **Responsibility:** Extracts `betrayal_triangle`, `mentor_handoff`, `act2_isolation`, `ensemble_convergence`, and `reconciliation_arc`, and computes Narrative DNA vectors.
 - **Technology:** Python + `numpy==2.2.4`.
 
-### Video Conditioning Compiler (`src/cinema_narrative_gnn/video_conditioning.py`)
+### Video Conditioning Compiler (`src/cinema_narrative_gnn/video_conditioning.py`, `conditioning_adapter.py`, `schemas/video_conditioning_plan.v1.json`)
 
-- **Responsibility:** Compiles scene graphs and `NarrativeTGN` states into `VideoConditioningPlan` (`EntityMemoryToken` + `RelationalSpatialConstraint`).
-- **Technology:** Python dataclasses.
+- **Responsibility:** Compiles scene graphs and `NarrativeTGN`/`TorchNarrativeTGN` states into `VideoConditioningPlan` (`EntityMemoryToken` + `RelationalSpatialConstraint`), validates/exports against JSON Schema Draft 2020-12 (`schemas/video_conditioning_plan.v1.json`), compiles multi-shot conditioning packets for open-weight video diffusion pipelines (`wan2.1`, `ltx-video`, `diffusers`), and runs the Narrative Critic continuity-rejection benchmark (`benchmark_narrative_critic`).
+- **Technology:** Python dataclasses, stdlib JSON Schema v1 validator, NumPy statistical scoring.
 
 ### LaTeX Manuscript & Figures (`paper/`, `scripts/run_study.py`)
 
@@ -201,21 +201,31 @@ erDiagram
 
 ## 9. Interfaces
 
-- **Python Library API:** Exported from `cinema_narrative_gnn.__init__` (`generate_synthetic_film_corpus`, `load_imdb_entity_index`, `parse_screenplay_to_film_graph`, `load_moviesum_json`, `load_stage_jsonl`, `train_narrative_tgn`, `evaluate_model`, `extract_temporal_motifs`, `compute_film_dna`, `find_similar_films`, `compile_video_conditioning_plan`).
-- **CLI Study Runner:** `uv run python scripts/run_study.py` writes `paper/figures/results_summary.json` and PNG figures.
-- **Conditioning Contract:** `VideoConditioningPlan` dataclass (versioned JSON schema planned in `T-006`).
+- **Python Library API:** Exported from `cinema_narrative_gnn.__init__`:
+  - Corpus & ingestion: `generate_synthetic_film_corpus`, `load_imdb_entity_index`, `parse_screenplay_to_film_graph`, `load_moviesum_json`, `load_stage_jsonl`, `LLMScreenplayExtractor`, `save_corpus_jsonl`, `load_corpus_jsonl`.
+  - Modeling & ablations: `NarrativeTGN`, `train_narrative_tgn`, `evaluate_model`, plus lazy optional PyTorch exports (`TorchNarrativeTGN`, `train_torch_narrative_tgn`, `evaluate_torch_model`, `run_ablation_suite`, `run_counterfactual_edge_flip`, `TORCH_AVAILABLE`).
+  - Motifs & conditioning: `extract_temporal_motifs`, `compute_film_dna`, `find_similar_films`, `compile_video_conditioning_plan`, `export_conditioning_plan_json`, `validate_conditioning_plan_dict`, `compile_multishot_video_prompts`, `benchmark_narrative_critic`.
+- **CLI Entry Points:**
+  - `uv run python scripts/run_study.py` — reference NumPy study, `paper/figures/results_summary.json`, and PNG figures.
+  - `uv run python scripts/prepare_real_corpus.py --download --data-dir data/raw --out-dir data/real_corpus` — real IMDb + MovieSum/STAGE JSONL corpus ingestion (optional `--llm-base-url` for local vLLM extraction).
+  - `uv run python scripts/run_m3_experiments.py [--synthetic | --corpus-dir ...] --device auto --out-dir ...` — PyTorch `TorchNarrativeTGN` training, 5-variant ablation suite, counterfactual Act-II edge-flip evaluation, `results_m3.json`, and `table_m3.tex`.
+  - `uv run python scripts/validate_video_conditioning.py --output-dir ... --backend wan2.1` — v1 schema export, multi-shot prompt compilation, and Narrative Critic rejection benchmark (`critic_benchmark.json`).
+  - `scripts/do_gpu_launch.sh [setup|corpus|train|validate|all]` + `configs/do_rtx6000_ada.toml` — DigitalOcean RTX 6000 Ada / local RTX 5070 orchestration.
+- **Conditioning Contract:** `VideoConditioningPlan` dataclass formally specified by JSON Schema Draft 2020-12 in `schemas/video_conditioning_plan.v1.json` (`schema_version: "1.0.0"`).
 
 ## 10. Security
 
-- No authentication or network-facing server is exposed by default.
-- External IMDb TSVs and screenplay files are treated as untrusted inputs: path normalization and schema validation are enforced at ingestion (`T-005`).
+- No authentication or network-facing server is exposed by default; optional local LLM extraction (`LLMScreenplayExtractor`) communicates over user-configured `--llm-base-url` with explicit timeouts and bounded retries.
+- External IMDb TSVs, screenplay files, JSONL corpora, and conditioning export targets are treated as untrusted inputs: `validate_input_path` / `allowed_root` path-traversal guards, line-size caps, and strict JSON schema validation are enforced (`T-002`, `T-005`, `T-006`).
+- PyTorch checkpoints in `pyg_model.py` load strictly with `weights_only=True` to prevent untrusted pickle execution.
 - No real personal data or credentials are stored in code, tests, or fixtures.
 
 ### Threat model
 
 | Boundary | Threat (STRIDE) | Scenario | Mitigation | Task |
 |---|---|---|---|---|
-| External TSV/JSON ingestion | Tampering / DoS | Malformed or oversized screenplay/TSV file exhausts memory | Streaming parser with bounded memory and strict schema validation | T-002, T-005 |
+| External TSV/JSON ingestion | Tampering / DoS | Malformed or oversized screenplay/TSV/JSONL file exhausts memory or escapes directory | Streaming parser with bounded line limits, `allowed_root` traversal guard, and strict schema validation | T-002, T-005, T-006 |
+| Model checkpoint loading | Elevation of Privilege | Untrusted `.pt` checkpoint executes arbitrary pickle payload | `torch.load(..., weights_only=True)` in `TorchNarrativeTGN.load_checkpoint` | T-004, T-005 |
 | Python dependencies | Supply chain | Compromised or floating transitive package | Exact version pins in `pyproject.toml` and committed `uv.lock` | T-005 |
 | BibTeX / LaTeX pipeline | Integrity | Fabricated citations or shell-escape injection | `research_save` verified DOIs only; `pdflatex` run with shell-escape disabled | T-001 |
 

@@ -1,0 +1,194 @@
+{
+  "dataset": "corpus_dir(real_corpus)",
+  "device": "cpu",
+  "num_train": 1483,
+  "num_val": null,
+  "num_test": 318,
+  "hyperparameters": {
+    "epochs": 10,
+    "batch_size": 32,
+    "lr": 0.005,
+    "hidden_dim": 32,
+    "dropout": 0.0,
+    "seed": 42,
+    "flip_fraction": 1.0
+  },
+  "ablations": {
+    "static_gnn": {
+      "variant": "static_gnn",
+      "genre_accuracy": 0.3145,
+      "edge_sign_accuracy": 0.8672,
+      "mean_coherence_score": -0.3027,
+      "initial_loss": 1.8692,
+      "final_loss": 1.6924,
+      "train_seconds": 87.363,
+      "num_parameters": 19883,
+      "config": {
+        "hidden_dim": 32,
+        "time_dim": 8,
+        "use_signed_channels": true,
+        "use_act_phase": false,
+        "use_temporal": false,
+        "use_learned_phase": false,
+        "dropout": 0.0
+      }
+    },
+    "unsigned_tgn": {
+      "variant": "unsigned_tgn",
+      "genre_accuracy": 0.283,
+      "edge_sign_accuracy": 0.7844,
+      "mean_coherence_score": -0.5033,
+      "initial_loss": 1.9172,
+      "final_loss": 1.7603,
+      "train_seconds": 727.403,
+      "num_parameters": 19883,
+      "config": {
+        "hidden_dim": 32,
+        "time_dim": 8,
+        "use_signed_channels": false,
+        "use_act_phase": true,
+        "use_temporal": true,
+        "use_learned_phase": false,
+        "dropout": 0.0
+      }
+    },
+    "no_act_phase_tgn": {
+      "variant": "no_act_phase_tgn",
+      "genre_accuracy": 0.2862,
+      "edge_sign_accuracy": 0.7844,
+      "mean_coherence_score": -0.5028,
+      "initial_loss": 1.9108,
+      "final_loss": 1.7815,
+      "train_seconds": 744.099,
+      "num_parameters": 19883,
+      "config": {
+        "hidden_dim": 32,
+        "time_dim": 8,
+        "use_signed_channels": true,
+        "use_act_phase": false,
+        "use_temporal": true,
+        "use_learned_phase": false,
+        "dropout": 0.0
+      }
+    },
+    "full_narrative_tgn": {
+      "variant": "full_narrative_tgn",
+      "genre_accuracy": 0.2799,
+      "edge_sign_accuracy": 0.7847,
+      "mean_coherence_score": -0.5001,
+      "initial_loss": 1.9099,
+      "final_loss": 1.7572,
+      "train_seconds": 808.613,
+      "num_parameters": 19883,
+      "config": {
+        "hidden_dim": 32,
+        "time_dim": 8,
+        "use_signed_channels": true,
+        "use_act_phase": true,
+        "use_temporal": true,
+        "use_learned_phase": false,
+        "dropout": 0.0
+      }
+    },
+    "full_narrative_tgn_learned_phase": {
+      "variant": "full_narrative_tgn_learned_phase",
+      "genre_accuracy": 0.3082,
+      "edge_sign_accuracy": 0.7844,
+      "mean_coherence_score": -0.5017,
+      "initial_loss": 2.0751,
+      "final_loss": 1.792,
+      "train_seconds": 1099.724,
+      "num_parameters": 19883,
+      "config": {
+        "hidden_dim": 32,
+        "time_dim": 8,
+        "use_signed_channels": true,
+        "use_act_phase": true,
+        "use_temporal": true,
+        "use_learned_phase": true,
+        "dropout": 0.0
+      }
+    }
+  },
+  "counterfactual_edge_flip": {
+    "static_gnn": {
+      "num_films_evaluated": 318,
+      "num_act2_edges_flipped": 50540,
+      "num_act3_edges_evaluated": 25607,
+      "mean_genre_kl": 0.073971,
+      "mean_genre_l1": 0.246307,
+      "genre_pred_flip_rate": 0.4434,
+      "act3_edge_sign_flip_rate": 0.107,
+      "act3_edge_prob_l1": 0.254313,
+      "mean_coherence_orig": -0.3027,
+      "mean_coherence_cf": -0.46,
+      "mean_coherence_delta": 0.1573
+    },
+    "unsigned_tgn": {
+      "num_films_evaluated": 318,
+      "num_act2_edges_flipped": 50540,
+      "num_act3_edges_evaluated": 2353,
+      "mean_genre_kl": 0.014129,
+      "mean_genre_l1": 0.104912,
+      "genre_pred_flip_rate": 0.0786,
+      "act3_edge_sign_flip_rate": 0.0,
+      "act3_edge_prob_l1": 0.051362,
+      "mean_coherence_orig": -0.5033,
+      "mean_coherence_cf": -0.8691,
+      "mean_coherence_delta": 0.3657
+    },
+    "no_act_phase_tgn": {
+      "num_films_evaluated": 318,
+      "num_act2_edges_flipped": 50540,
+      "num_act3_edges_evaluated": 2353,
+      "mean_genre_kl": 0.162239,
+      "mean_genre_l1": 0.37269,
+      "genre_pred_flip_rate": 0.5377,
+      "act3_edge_sign_flip_rate": 0.0293,
+      "act3_edge_prob_l1": 0.190918,
+      "mean_coherence_orig": -0.5028,
+      "mean_coherence_cf": -0.7862,
+      "mean_coherence_delta": 0.2834
+    },
+    "full_narrative_tgn": {
+      "num_films_evaluated": 318,
+      "num_act2_edges_flipped": 50540,
+      "num_act3_edges_evaluated": 2353,
+      "mean_genre_kl": 0.117463,
+      "mean_genre_l1": 0.304279,
+      "genre_pred_flip_rate": 0.3774,
+      "act3_edge_sign_flip_rate": 0.0038,
+      "act3_edge_prob_l1": 0.153575,
+      "mean_coherence_orig": -0.5001,
+      "mean_coherence_cf": -0.7896,
+      "mean_coherence_delta": 0.2896
+    },
+    "full_narrative_tgn_learned_phase": {
+      "num_films_evaluated": 318,
+      "num_act2_edges_flipped": 50540,
+      "num_act3_edges_evaluated": 2353,
+      "mean_genre_kl": 0.079448,
+      "mean_genre_l1": 0.251201,
+      "genre_pred_flip_rate": 0.2736,
+      "act3_edge_sign_flip_rate": 0.0068,
+      "act3_edge_prob_l1": 0.159407,
+      "mean_coherence_orig": -0.5017,
+      "mean_coherence_cf": -0.7666,
+      "mean_coherence_delta": 0.2648
+    }
+  },
+  "checkpoints": {
+    "static_gnn": "runs/do_rtx6000_real/per_variant/static_gnn/checkpoints/static_gnn.pt",
+    "unsigned_tgn": "runs/do_rtx6000_real/per_variant/unsigned_tgn/checkpoints/unsigned_tgn.pt",
+    "no_act_phase_tgn": "runs/do_rtx6000_real/per_variant/no_act_phase_tgn/checkpoints/no_act_phase_tgn.pt",
+    "full_narrative_tgn": "runs/do_rtx6000_real/per_variant/full_narrative_tgn/checkpoints/full_narrative_tgn.pt",
+    "full_narrative_tgn_learned_phase": "runs/do_rtx6000_real/per_variant/full_narrative_tgn_learned_phase/checkpoints/full_narrative_tgn_learned_phase.pt"
+  },
+  "latex_table_rows": [
+    "Static GNN (no temporal memory) & 31.4\\% & 86.7\\% & -0.303 \\\\",
+    "Unsigned TGN (single message channel) & 28.3\\% & 78.4\\% & -0.503 \\\\",
+    "No Act-Phase TGN (w/o $\\phi(\\tau)$) & 28.6\\% & 78.4\\% & -0.503 \\\\",
+    "Full NarrativeTGN (PyTorch) & 28.0\\% & 78.5\\% & -0.500 \\\\",
+    "Full NarrativeTGN + Learned Phase Head & 30.8\\% & 78.4\\% & -0.502 \\\\"
+  ]
+}

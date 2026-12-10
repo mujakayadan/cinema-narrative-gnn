@@ -1,0 +1,11 @@
+\begin{tabular}{lccc}
+\toprule
+Model Variant & Genre Acc. & Edge-Sign Acc. & Critic $\mathcal{C}(\mathcal{G})$ \\
+\midrule
+Static GNN (no temporal memory) & 31.4\% & 86.7\% & -0.303 \\
+Unsigned TGN (single message channel) & 28.3\% & 78.4\% & -0.503 \\
+No Act-Phase TGN (w/o $\phi(\tau)$) & 28.6\% & 78.4\% & -0.503 \\
+Full NarrativeTGN (PyTorch) & 28.0\% & 78.5\% & -0.500 \\
+Full NarrativeTGN + Learned Phase Head & 30.8\% & 78.4\% & -0.502 \\
+\bottomrule
+\end{tabular}
