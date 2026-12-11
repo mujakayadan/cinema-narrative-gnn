@@ -164,6 +164,7 @@ def run_ablation_suite(
     dropout: float = 0.0,
     seed: int = 42,
     device: str | Any = "auto",
+    vectorized: bool = True,
 ) -> tuple[dict[str, AblationResult], dict[str, TorchNarrativeTGN]]:
     """Train and evaluate all requested ablation variants on the same train/test split."""
     selected = list(variants) if variants is not None else list(ABLATION_CONFIGS.keys())
@@ -189,6 +190,7 @@ def run_ablation_suite(
             seed=seed,
             device=device,
             model=model,
+            vectorized=vectorized,
         )
         elapsed = time.perf_counter() - t0
         metrics = evaluate_torch_model(model, test_films)

@@ -9,7 +9,9 @@ import json
 import math
 from pathlib import Path
 import re
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import Any
 from urllib import error as urllib_error
 from urllib import request as urllib_request
@@ -63,6 +65,16 @@ _SYSTEM_PROMPT = (
     "Rules: sign must be 1 or -1; edge_type must be one of ally, rival, mentor, deception, kinship, neutral; "
     "valence and power_asymmetry must be in [-1.0, 1.0]; agency, presence, intensity, and scene_tension "
     "must be in [0.0, 1.0]. Do not include any commentary outside the JSON object."
+)
+
+
+_WINDOW_SYSTEM_PROMPT = (
+    _SYSTEM_PROMPT.split("Respond ONLY")[0]
+    + "You will receive several scenes delimited by '=== SCENE <n> ==='. "
+    "Respond ONLY with a valid JSON object {\"scenes\": [ ... ]} containing exactly one entry per "
+    "input scene, in order. Each entry has the keys: scene_index (the integer n), aliases, "
+    "scene_tension, characters, relationships, using this per-scene schema:\n"
+    + _SYSTEM_PROMPT.split("exact schema:\n")[1]
 )
 
 
@@ -410,6 +422,8 @@ class LLMExtractorConfig:
     max_tokens: int = 1024
     max_scene_chars: int = 4000
     fallback_to_heuristics: bool = True
+    scenes_per_window: int = 1
+    max_workers: int = 1
 
 
 def _extract_parsed_scenes_from_source(
@@ -496,6 +510,8 @@ class LLMScreenplayExtractor:
         max_retries: int | None = None,
         retry_backoff_seconds: float | None = None,
         fallback_to_heuristics: bool | None = None,
+        scenes_per_window: int | None = None,
+        max_workers: int | None = None,
     ) -> None:
         base = config or LLMExtractorConfig()
         self.config = LLMExtractorConfig(
@@ -517,7 +533,12 @@ class LLMScreenplayExtractor:
                 if fallback_to_heuristics is not None
                 else base.fallback_to_heuristics
             ),
+            scenes_per_window=max(
+                1, scenes_per_window if scenes_per_window is not None else base.scenes_per_window
+            ),
+            max_workers=max(1, max_workers if max_workers is not None else base.max_workers),
         )
+        self._stats_lock = threading.Lock()
         self.stats: dict[str, Any] = {
             "scenes_total": 0,
             "scenes_llm_ok": 0,
@@ -562,12 +583,14 @@ class LLMScreenplayExtractor:
         except (urllib_error.URLError, TimeoutError, OSError):
             return False
 
-    def _call_chat_completion(self, messages: list[dict[str, str]]) -> str:
+    def _call_chat_completion(
+        self, messages: list[dict[str, str]], *, max_tokens_scale: int = 1
+    ) -> str:
         body = json.dumps(
             {
                 "model": self.config.model,
                 "temperature": self.config.temperature,
-                "max_tokens": self.config.max_tokens,
+                "max_tokens": min(8192, self.config.max_tokens * max(1, max_tokens_scale)),
                 "response_format": {"type": "json_object"},
                 "messages": messages,
             }
@@ -650,6 +673,177 @@ class LLMScreenplayExtractor:
 
         assert last_exc is not None
         raise last_exc
+
+    def extract_scene_window(
+        self,
+        scenes: list[ParsedScene],
+        *,
+        film_title: str = "",
+        known_cast: list[str] | None = None,
+    ) -> list[SceneExtractionResult | None]:
+        """Extract several scenes in ONE LLM call; returns per-scene results (None if missing/invalid)."""
+        per_scene_chars = max(800, self.config.max_scene_chars // 2)
+        parts: list[str] = []
+        if film_title:
+            parts.append(f"Film: {film_title}")
+        if known_cast:
+            parts.append("Known cast characters: " + ", ".join(known_cast[:16]))
+        for sc in scenes:
+            parts.append(
+                f"=== SCENE {sc.scene_index} ===\n"
+                + _format_scene_prompt(sc, max_chars=per_scene_chars)
+            )
+        messages = [
+            {"role": "system", "content": _WINDOW_SYSTEM_PROMPT},
+            {"role": "user", "content": "\n".join(parts)},
+        ]
+        results: dict[int, SceneExtractionResult] = {}
+        for attempt in range(1 + max(0, self.config.max_retries)):
+            if attempt > 0:
+                self._bump("retries_used")
+                if self.config.retry_backoff_seconds > 0:
+                    time.sleep(self.config.retry_backoff_seconds * attempt)
+            try:
+                raw = self._call_chat_completion(messages, max_tokens_scale=len(scenes))
+                payload = json.loads(_strip_json_fences(raw))
+                items = payload.get("scenes") if isinstance(payload, dict) else payload
+                if not isinstance(items, list):
+                    raise LLMExtractionError("Window response must contain a 'scenes' list")
+                for pos, item in enumerate(items):
+                    if not isinstance(item, dict):
+                        continue
+                    idx = item.get("scene_index")
+                    if not isinstance(idx, int) or isinstance(idx, bool):
+                        idx = scenes[pos].scene_index if pos < len(scenes) else None
+                    if idx is None or idx in results:
+                        continue
+                    try:
+                        results[idx] = _parse_and_validate_scene_response(json.dumps(item))
+                    except LLMExtractionError as exc:
+                        self.stats["last_error"] = str(exc)
+                if all(sc.scene_index in results for sc in scenes):
+                    break
+            except (LLMExtractionError, json.JSONDecodeError) as exc:
+                self.stats["last_error"] = str(exc)
+                if "unreachable" in str(exc).lower():
+                    raise
+        return [results.get(sc.scene_index) for sc in scenes]
+
+    def _bump(self, key: str, amount: int = 1) -> None:
+        with self._stats_lock:
+            self.stats[key] += amount
+
+    def _prefetch_scenes(
+        self,
+        parsed_scenes: list[ParsedScene],
+        *,
+        film_title: str,
+        known_cast: list[str] | None,
+    ) -> dict[int, SceneExtractionResult | LLMExtractionError]:
+        """Run windowed (and concurrent) LLM calls; map scene position -> result or error."""
+        win = self.config.scenes_per_window
+        windows = [
+            list(range(start, min(start + win, len(parsed_scenes))))
+            for start in range(0, len(parsed_scenes), win)
+        ]
+        out: dict[int, SceneExtractionResult | LLMExtractionError] = {}
+
+        def _run(positions: list[int]) -> dict[int, SceneExtractionResult | LLMExtractionError]:
+            local: dict[int, SceneExtractionResult | LLMExtractionError] = {}
+            batch = [parsed_scenes[p] for p in positions]
+            window_results: list[SceneExtractionResult | None] = [None] * len(batch)
+            try:
+                if len(batch) > 1:
+                    window_results = self.extract_scene_window(
+                        batch, film_title=film_title, known_cast=known_cast
+                    )
+            except LLMExtractionError as exc:
+                for p in positions:
+                    local[p] = exc
+                return local
+            for p, res in zip(positions, window_results):
+                if res is not None:
+                    local[p] = res
+                    continue
+                try:  # single-scene repair call for anything the window missed
+                    local[p] = self.extract_scene(
+                        parsed_scenes[p], film_title=film_title, known_cast=known_cast
+                    )
+                except LLMExtractionError as exc:
+                    local[p] = exc
+            return local
+
+        if self.config.max_workers > 1 and len(windows) > 1:
+            with ThreadPoolExecutor(max_workers=self.config.max_workers) as pool:
+                for part in pool.map(_run, windows):
+                    out.update(part)
+        else:
+            for w in windows:
+                out.update(_run(w))
+        return out
+
+    def extract_corpus(
+        self,
+        records: Iterable[dict[str, Any]],
+        *,
+        imdb_index: ImdbEntityIndex | None = None,
+        checkpoint_path: str | Path | None = None,
+        resume: bool = True,
+        max_workers: int | None = None,
+    ) -> list[FilmGraphSequence]:
+        """Extract many films concurrently with an append-only JSONL checkpoint.
+
+        Each finished film is flushed immediately as one JSON line (with a ``_key`` field),
+        so an interrupted run resumes without redoing completed films.
+        """
+        workers = max(1, max_workers if max_workers is not None else self.config.max_workers)
+        keyed: list[tuple[str, dict[str, Any]]] = []
+        for i, rec in enumerate(records):
+            key = str(rec.get("imdb_title_id") or rec.get("title") or f"record-{i}")
+            keyed.append((key, rec))
+
+        done: dict[str, FilmGraphSequence] = {}
+        ckpt = Path(checkpoint_path) if checkpoint_path is not None else None
+        if ckpt is not None:
+            ckpt.parent.mkdir(parents=True, exist_ok=True)
+            if resume and ckpt.exists():
+                with ckpt.open("r", encoding="utf-8") as fh:
+                    for line in fh:
+                        line = line.strip()
+                        if not line:
+                            continue
+                        try:  # tolerate a torn final line from a killed run
+                            rec = json.loads(line)
+                            done[str(rec["_key"])] = film_from_dict(rec)
+                        except (json.JSONDecodeError, KeyError, ValueError):
+                            continue
+            elif not resume:
+                ckpt.write_text("", encoding="utf-8")
+        self.stats["films_resumed"] = len(done)
+
+        write_lock = threading.Lock()
+        pending = [(k, r) for k, r in keyed if k not in done]
+
+        def _one(key: str, rec: dict[str, Any]) -> tuple[str, FilmGraphSequence]:
+            film = self.extract_film(rec, imdb_index=imdb_index)
+            if ckpt is not None:
+                line = json.dumps({**film_to_dict(film), "_key": key}, ensure_ascii=False)
+                with write_lock, ckpt.open("a", encoding="utf-8", newline="\n") as fh:
+                    fh.write(line + "\n")
+                    fh.flush()
+            return key, film
+
+        if workers == 1:
+            for k, r in pending:
+                key, film = _one(k, r)
+                done[key] = film
+        else:
+            with ThreadPoolExecutor(max_workers=workers) as pool:
+                futures = [pool.submit(_one, k, r) for k, r in pending]
+                for fut in as_completed(futures):
+                    key, film = fut.result()
+                    done[key] = film
+        return [done[k] for k, _ in keyed if k in done]
 
     def extract_film(
         self,
@@ -746,7 +940,13 @@ class LLMScreenplayExtractor:
         upgraded_scenes: list[SceneGraph] = []
         endpoint_down = False
 
-        for parsed_scene, h_scene in zip(parsed_scenes, heuristic_film.scenes):
+        prefetched: dict[int, SceneExtractionResult | LLMExtractionError] | None = None
+        if self.config.scenes_per_window > 1 or self.config.max_workers > 1:
+            prefetched = self._prefetch_scenes(
+                parsed_scenes, film_title=heuristic_film.title, known_cast=known_cast or None
+            )
+
+        for pos, (parsed_scene, h_scene) in enumerate(zip(parsed_scenes, heuristic_film.scenes)):
             self.stats["scenes_total"] += 1
             if endpoint_down and self.config.fallback_to_heuristics:
                 self.stats["scenes_fallback"] += 1
@@ -754,11 +954,17 @@ class LLMScreenplayExtractor:
                 continue
 
             try:
-                extracted = self.extract_scene(
-                    parsed_scene,
-                    film_title=heuristic_film.title,
-                    known_cast=known_cast or None,
-                )
+                if prefetched is not None:
+                    got = prefetched[pos]
+                    if isinstance(got, LLMExtractionError):
+                        raise got
+                    extracted = got
+                else:
+                    extracted = self.extract_scene(
+                        parsed_scene,
+                        film_title=heuristic_film.title,
+                        known_cast=known_cast or None,
+                    )
             except LLMExtractionError as exc:
                 if "unreachable" in str(exc).lower():
                     endpoint_down = True

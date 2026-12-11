@@ -271,3 +271,161 @@ def test_run_m3_experiments_cli_synthetic_and_corpus_dir(tmp_path: Path) -> None
     assert real_summary["num_train"] == 18
     assert real_summary["num_test"] == 6
     assert (real_out / "results_m3.json").exists()
+
+
+# ----------------------------------------------------------------------
+# Vectorized mini-batch path
+# ----------------------------------------------------------------------
+
+_ALL_VARIANTS = [
+    "static_gnn",
+    "unsigned_tgn",
+    "no_act_phase_tgn",
+    "full_narrative_tgn",
+    "full_narrative_tgn_learned_phase",
+]
+
+
+def _ragged_corpus() -> list[Any]:
+    """Films with different scene counts / cast sizes to exercise padding."""
+    films = generate_synthetic_film_corpus(num_films=4, num_scenes=6, seed=3)
+    films += generate_synthetic_film_corpus(num_films=3, num_scenes=11, seed=4)
+    films += generate_synthetic_film_corpus(num_films=2, num_scenes=3, seed=5)
+    return films
+
+
+@pytest.mark.parametrize("variant", _ALL_VARIANTS)
+def test_forward_batch_matches_single_film(variant: str) -> None:
+    import torch
+
+    from cinema_narrative_gnn.ablations import build_ablation_model
+
+    films = _ragged_corpus()
+    model = build_ablation_model(variant, hidden_dim=16, seed=11, device="cpu")
+    model.eval()
+    with torch.no_grad():
+        out = model.forward_batch(films)
+        for b, film in enumerate(films):
+            g, states, emb, phase = model.forward_film(film)
+            assert torch.allclose(out.genre_logits[b], g, atol=1e-5), variant
+            assert torch.allclose(out.film_emb[b], emb, atol=1e-5), variant
+            if phase:
+                ref = torch.stack(phase)
+                assert torch.allclose(out.phase_logits[b, : len(phase)], ref, atol=1e-5)
+            cid_order: dict[str, int] = {}
+            for sc in film.scenes:
+                for n in sc.nodes:
+                    cid_order.setdefault(n.character_id, len(cid_order))
+            for t, st in enumerate(states):
+                for cid, vec in st.items():
+                    got = out.scene_states[b, t, cid_order[cid]]
+                    assert torch.allclose(got, vec, atol=1e-5), (variant, b, t, cid)
+
+        # Batched loss == mean of per-film losses
+        batched, parts = model.compute_batch_loss(films)
+        singles = torch.stack([model.compute_film_loss(f)[0] for f in films]).mean()
+        assert abs(float(batched) - float(singles)) < 1e-5, variant
+        assert set(parts) == {"total", "genre", "edge", "phase"}
+
+
+def test_batched_gradients_match_single_film() -> None:
+    import torch
+
+    from cinema_narrative_gnn.pyg_model import TorchNarrativeTGN
+
+    films = _ragged_corpus()[:5]
+    m1 = TorchNarrativeTGN(hidden_dim=16, use_learned_phase=True, seed=5)
+    m2 = TorchNarrativeTGN(hidden_dim=16, use_learned_phase=True, seed=5)
+    m2.load_state_dict(m1.state_dict())
+    torch.stack([m1.compute_film_loss(f)[0] for f in films]).mean().backward()
+    m2.compute_batch_loss(films)[0].backward()
+    for (name, p1), (_, p2) in zip(m1.named_parameters(), m2.named_parameters()):
+        assert (p1.grad is None) == (p2.grad is None), name
+        if p1.grad is None:  # e.g. static_proj is unused by the temporal model
+            continue
+        assert torch.allclose(p1.grad, p2.grad, atol=1e-5, rtol=1e-4), name
+
+
+def test_batch_adjacency_masks_and_padding_shapes() -> None:
+    from cinema_narrative_gnn.pyg_model import TorchNarrativeTGN
+
+    films = _ragged_corpus()
+    model = TorchNarrativeTGN(hidden_dim=8, seed=1)
+    batch = model.collate(films)
+    assert batch.feats.shape == (len(films), 11, batch.N, 7)
+    assert batch.present.shape == (len(films), 11, batch.N)
+    coop, adv = batch.adjacency()
+    assert coop.shape == adv.shape == (len(films), 11, batch.N, batch.N)
+    assert not bool((coop & adv).any())
+    assert bool(coop.any()) and bool(adv.any())
+    assert not bool((~batch.scene_valid.unsqueeze(-1).unsqueeze(-1) & coop).any())
+
+
+@pytest.mark.parametrize("variant", _ALL_VARIANTS)
+def test_batched_training_converges_for_all_ablations(variant: str) -> None:
+    from cinema_narrative_gnn.ablations import build_ablation_model
+    from cinema_narrative_gnn.pyg_model import evaluate_torch_model, train_torch_narrative_tgn
+
+    corpus = generate_synthetic_film_corpus(num_films=40, num_scenes=8, seed=21)
+    model = build_ablation_model(variant, hidden_dim=16, seed=21, device="cpu")
+    model, hist = train_torch_narrative_tgn(
+        train_films=corpus[:32],
+        epochs=8,
+        batch_size=8,
+        lr=5e-3,
+        seed=21,
+        device="cpu",
+        model=model,
+        vectorized=True,
+    )
+    assert hist[-1] < hist[0], (variant, hist)
+    metrics = evaluate_torch_model(model, corpus[32:])
+    assert 0.0 <= metrics.genre_accuracy <= 1.0
+    assert np.isfinite(metrics.mean_coherence_score)
+
+
+def test_batched_evaluate_matches_single_film_scoring() -> None:
+    from cinema_narrative_gnn.pyg_model import TorchNarrativeTGN, evaluate_torch_model
+
+    films = _ragged_corpus()
+    model = TorchNarrativeTGN(hidden_dim=16, seed=9)
+    metrics = evaluate_torch_model(model, films, batch_size=4)
+    ref = float(np.mean([model.score_narrative_coherence(f) for f in films]))
+    assert metrics.mean_coherence_score == pytest.approx(ref, abs=1e-5)
+
+
+def test_batched_checkpoint_roundtrip_and_counterfactual(tmp_path: Path) -> None:
+    from cinema_narrative_gnn.ablations import run_counterfactual_edge_flip
+    from cinema_narrative_gnn.pyg_model import TorchNarrativeTGN, train_torch_narrative_tgn
+
+    corpus = generate_synthetic_film_corpus(num_films=24, num_scenes=8, seed=13)
+    model, _ = train_torch_narrative_tgn(
+        corpus[:18], epochs=3, batch_size=6, hidden_dim=16, use_learned_phase=True,
+        seed=13, device="cpu", vectorized=True,
+    )
+    path = model.save_checkpoint(tmp_path / "b.pt", metadata={"tag": "batched"})
+    loaded, meta = TorchNarrativeTGN.load_checkpoint(path, device="cpu")
+    assert meta["tag"] == "batched"
+    sample = corpus[20]
+    p0, e0 = model.predict_genre_probs(sample)
+    p1, e1 = loaded.predict_genre_probs(sample)
+    np.testing.assert_allclose(p0, p1, atol=1e-6)
+    np.testing.assert_allclose(e0, e1, atol=1e-6)
+    import torch
+
+    with torch.no_grad():
+        o0 = model.forward_batch(corpus[18:22]).genre_logits
+        o1 = loaded.forward_batch(corpus[18:22]).genre_logits
+    assert torch.allclose(o0, o1, atol=1e-6)
+    report = run_counterfactual_edge_flip(loaded, corpus[18:22], seed=13)
+    assert report.num_films_evaluated == 4
+
+
+def test_vectorized_and_legacy_training_agree() -> None:
+    from cinema_narrative_gnn.pyg_model import train_torch_narrative_tgn
+
+    corpus = generate_synthetic_film_corpus(num_films=16, num_scenes=6, seed=2)
+    kw = dict(epochs=2, batch_size=4, hidden_dim=8, seed=2, device="cpu")
+    _, h_vec = train_torch_narrative_tgn(corpus, vectorized=True, **kw)
+    _, h_old = train_torch_narrative_tgn(corpus, vectorized=False, **kw)
+    np.testing.assert_allclose(h_vec, h_old, rtol=1e-3, atol=1e-4)

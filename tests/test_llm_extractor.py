@@ -447,18 +447,18 @@ def _build_synthetic_raw_dir(raw_dir: Path) -> None:
 
     # 12 movies across 3 genres (4 Sci-Fi, 4 Thriller, 4 Heist)
     specs = [
-        ("tt1000001", "Star Vault 1", "Sci-Fi"),
-        ("tt1000002", "Star Vault 2", "Sci-Fi"),
-        ("tt1000003", "Star Vault 3", "Sci-Fi"),
-        ("tt1000004", "Star Vault 4", "Sci-Fi"),
-        ("tt2000001", "Night Chase 1", "Thriller"),
-        ("tt2000002", "Night Chase 2", "Thriller"),
-        ("tt2000003", "Night Chase 3", "Thriller"),
-        ("tt2000004", "Night Chase 4", "Thriller"),
-        ("tt3000001", "Gold Job 1", "Crime,Drama"),
-        ("tt3000002", "Gold Job 2", "Crime,Drama"),
-        ("tt3000003", "Gold Job 3", "Crime,Drama"),
-        ("tt3000004", "Gold Job 4", "Crime,Drama"),
+        ("tt1000001", "Star Vault", "Sci-Fi"),
+        ("tt1000002", "Nebula Drift", "Sci-Fi"),
+        ("tt1000003", "Orbit Siege", "Sci-Fi"),
+        ("tt1000004", "Quantum Dawn", "Sci-Fi"),
+        ("tt2000001", "Night Chase", "Thriller"),
+        ("tt2000002", "Shadow Pursuit", "Thriller"),
+        ("tt2000003", "Cold Alibi", "Thriller"),
+        ("tt2000004", "Silent Witness", "Thriller"),
+        ("tt3000001", "Gold Job", "Crime,Drama"),
+        ("tt3000002", "Bank Whisper", "Crime,Drama"),
+        ("tt3000003", "Velvet Safe", "Crime,Drama"),
+        ("tt3000004", "Marble Caper", "Crime,Drama"),
     ]
 
     _write_gz_tsv(
@@ -615,3 +615,134 @@ def test_prepare_real_corpus_cli_with_llm_fallback(
     assert manifest["total_films"] == 6
     assert manifest["llm_stats"]["scenes_fallback"] == 12
     assert manifest["llm_stats"]["scenes_llm_ok"] == 0
+
+
+def _mk_film(tid: str, title: str, genre: Genre) -> FilmGraphSequence:
+    return FilmGraphSequence(imdb_title_id=tid, title=title, genre=genre, rating=7.0, scenes=[])
+
+
+def test_franchise_base_title_normalization() -> None:
+    prep = _load_prepare_script_module()
+    base = prep.franchise_base_title
+    assert base("The Matrix") == base("The Matrix Reloaded") == base("The Matrix Revolutions")
+    assert base("Foo: Part II") == base("Foo 2") == base("Foo III") == "foo"
+    assert base("Heat") != base("Heat Wave Story")
+
+
+def test_franchise_clusters_never_leak_across_splits() -> None:
+    prep = _load_prepare_script_module()
+    films = [
+        _mk_film("tt0000001", "The Matrix", Genre.SCIFI),
+        _mk_film("tt0000002", "The Matrix Reloaded", Genre.SCIFI),
+        _mk_film("tt0000003", "The Matrix Revolutions", Genre.SCIFI),
+        _mk_film("tt0000004", "Heist: Part II", Genre.HEIST),
+        _mk_film("tt0000005", "Heist", Genre.HEIST),
+    ]
+    films += [_mk_film(f"tt01{i:05d}", f"Solo Film {chr(97 + i)}x", Genre.SCIFI) for i in range(10)]
+    films += [_mk_film(f"tt02{i:05d}", f"Other Piece {chr(97 + i)}y", Genre.HEIST) for i in range(8)]
+    for seed in range(10):
+        train, val, test = prep.stratified_split_films(films, seed=seed)
+        assert len(train) + len(val) + len(test) == len(films)
+        where = {f.imdb_title_id: n for n, fs in (("a", train), ("b", val), ("c", test)) for f in fs}
+        assert len({where["tt0000001"], where["tt0000002"], where["tt0000003"]}) == 1
+        assert where["tt0000004"] == where["tt0000005"]
+    assert prep.stratified_split_films(films, seed=3) == prep.stratified_split_films(films, seed=3)
+    assert len(prep.group_franchise_clusters(films)) == 2 + 10 + 8
+
+
+def test_franchise_clusters_merge_on_shared_top_cast() -> None:
+    prep = _load_prepare_script_module()
+
+    class _M:
+        def __init__(self, pid: str, rank: int) -> None:
+            self.imdb_person_id, self.billing_rank = pid, rank
+
+    class _R:
+        def __init__(self, ids: list[str]) -> None:
+            self.cast = [_M(p, i) for i, p in enumerate(ids, 1)]
+
+    class _Idx:
+        titles_by_id = {
+            "tt1": _R(["nm1", "nm2", "nm3"]),
+            "tt2": _R(["nm2", "nm1", "nm9"]),
+            "tt3": _R(["nm1", "nm7", "nm8"]),
+        }
+
+    films = [
+        _mk_film("tt1", "Alpha", Genre.THRILLER),
+        _mk_film("tt2", "Beta Unrelated", Genre.THRILLER),
+        _mk_film("tt3", "Gamma", Genre.THRILLER),
+    ]
+    clusters = prep.group_franchise_clusters(films, imdb_index=_Idx())
+    assert sorted(len(c) for c in clusters) == [1, 2]
+
+
+def test_prepare_real_corpus_manifest_records_franchise_leakage(tmp_path: Path) -> None:
+    prep = _load_prepare_script_module()
+    raw_dir = tmp_path / "raw"
+    out_dir = tmp_path / "out"
+    _build_synthetic_raw_dir(raw_dir)
+    assert prep.main(["--data-dir", str(raw_dir), "--out-dir", str(out_dir)]) == 0
+    manifest = json.loads((out_dir / "manifest.json").read_text(encoding="utf-8"))
+    assert manifest["zero_franchise_leakage"] is True
+    assert manifest["franchise_clusters"] >= 1
+
+
+class _FakeResp:
+    def __init__(self, body: bytes) -> None:
+        self._body = body
+
+    def __enter__(self) -> "_FakeResp":
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        return None
+
+    def read(self) -> bytes:
+        return self._body
+
+
+def test_hf_token_env_helper(monkeypatch: pytest.MonkeyPatch) -> None:
+    prep = _load_prepare_script_module()
+    monkeypatch.delenv("HF_TOKEN", raising=False)
+    assert prep.get_hf_token() is None
+    monkeypatch.setenv("HF_TOKEN", "  hf_secret  ")
+    assert prep.get_hf_token() == "hf_secret"
+
+
+def test_hf_download_sends_bearer_and_never_logs_token(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    prep = _load_prepare_script_module()
+    seen: list[str | None] = []
+
+    def fake_urlopen(req: Any, timeout: float = 0) -> Any:
+        seen.append(req.get_header("Authorization"))
+        raise urllib_error.HTTPError(req.full_url, 401, "Unauthorized", {}, None)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(prep.urllib_request, "urlopen", fake_urlopen)
+    monkeypatch.setitem(__import__("sys").modules, "datasets", None)
+    with caplog.at_level("WARNING"):
+        result = prep.download_hf_dataset_jsonl("allenai/stage", tmp_path / "s.jsonl", token="hf_topsecret")
+    assert result is None
+    assert seen == ["Bearer hf_topsecret"]
+    assert "hf_topsecret" not in caplog.text
+    assert "HF_TOKEN" in caplog.text
+
+
+def test_hf_download_unset_token_warns_and_falls_back(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    prep = _load_prepare_script_module()
+    seen: list[str | None] = []
+
+    def fake_urlopen(req: Any, timeout: float = 0) -> Any:
+        seen.append(req.get_header("Authorization"))
+        raise urllib_error.HTTPError(req.full_url, 401, "Unauthorized", {}, None)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(prep.urllib_request, "urlopen", fake_urlopen)
+    monkeypatch.setitem(__import__("sys").modules, "datasets", None)
+    with caplog.at_level("WARNING"):
+        assert prep.download_hf_dataset_jsonl("allenai/stage", tmp_path / "s.jsonl") is None
+    assert seen == [None]
+    assert "gated" in caplog.text and "HF_TOKEN" in caplog.text

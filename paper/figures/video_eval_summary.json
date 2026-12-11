@@ -1,0 +1,152 @@
+{
+  "backend": "sdxl-turbo",
+  "render_mode": "diffusers",
+  "note": "Real sdxl-turbo keyframes, identical seed per shot for both arms.",
+  "seed": 7,
+  "per_film": {
+    "thriller_betrayal": {
+      "baseline": {
+        "num_pairs": 15,
+        "hsv_hist_cosine": 0.5723784376293636,
+        "patch_cosine": 0.6742111821184966,
+        "identity_palette_consistency": 0.62329480987393,
+        "per_character": {
+          "char_alex": 0.62329480987393,
+          "char_blake": 0.62329480987393
+        },
+        "spatial_compliance": 0.5666707024633565,
+        "spatial_compliance_per_shot": [
+          0.3749,
+          0.0593,
+          0.6585,
+          0.7913,
+          0.751,
+          0.765
+        ]
+      },
+      "conditioned": {
+        "num_pairs": 15,
+        "hsv_hist_cosine": 0.4721680131608647,
+        "patch_cosine": 0.6402517153977505,
+        "identity_palette_consistency": 0.5562098642793075,
+        "per_character": {
+          "char_alex": 0.5562098642793075,
+          "char_blake": 0.5562098642793075
+        },
+        "spatial_compliance": 0.5760900568034119,
+        "spatial_compliance_per_shot": [
+          0.3549,
+          0.3273,
+          0.6561,
+          0.6215,
+          0.6789,
+          0.8179
+        ]
+      }
+    },
+    "tragedy_mentor_handoff": {
+      "baseline": {
+        "num_pairs": 15,
+        "hsv_hist_cosine": 0.5849917613007651,
+        "patch_cosine": 0.6540621923042192,
+        "identity_palette_consistency": 0.6195269768024922,
+        "per_character": {
+          "char_mentor": 0.6195269768024922,
+          "char_protege": 0.6195269768024922
+        },
+        "spatial_compliance": 0.5135910647925152,
+        "spatial_compliance_per_shot": [
+          0.4011,
+          0.0802,
+          0.5149,
+          0.7675,
+          0.8699,
+          0.448
+        ]
+      },
+      "conditioned": {
+        "num_pairs": 15,
+        "hsv_hist_cosine": 0.425420318786785,
+        "patch_cosine": 0.5802879193638341,
+        "identity_palette_consistency": 0.5028541190753095,
+        "per_character": {
+          "char_mentor": 0.5028541190753095,
+          "char_protege": 0.5028541190753095
+        },
+        "spatial_compliance": 0.4527479654348751,
+        "spatial_compliance_per_shot": [
+          0.3716,
+          0.3564,
+          0.3459,
+          0.5647,
+          0.6588,
+          0.4191
+        ]
+      }
+    }
+  },
+  "paired_comparison": [
+    {
+      "film": "thriller_betrayal",
+      "metric": "identity_palette_consistency",
+      "baseline": 0.6233,
+      "conditioned": 0.5562,
+      "delta": -0.0671
+    },
+    {
+      "film": "thriller_betrayal",
+      "metric": "hsv_hist_cosine",
+      "baseline": 0.5724,
+      "conditioned": 0.4722,
+      "delta": -0.1002
+    },
+    {
+      "film": "thriller_betrayal",
+      "metric": "patch_cosine",
+      "baseline": 0.6742,
+      "conditioned": 0.6403,
+      "delta": -0.034
+    },
+    {
+      "film": "thriller_betrayal",
+      "metric": "spatial_compliance",
+      "baseline": 0.5667,
+      "conditioned": 0.5761,
+      "delta": 0.0094
+    },
+    {
+      "film": "tragedy_mentor_handoff",
+      "metric": "identity_palette_consistency",
+      "baseline": 0.6195,
+      "conditioned": 0.5029,
+      "delta": -0.1167
+    },
+    {
+      "film": "tragedy_mentor_handoff",
+      "metric": "hsv_hist_cosine",
+      "baseline": 0.585,
+      "conditioned": 0.4254,
+      "delta": -0.1596
+    },
+    {
+      "film": "tragedy_mentor_handoff",
+      "metric": "patch_cosine",
+      "baseline": 0.6541,
+      "conditioned": 0.5803,
+      "delta": -0.0738
+    },
+    {
+      "film": "tragedy_mentor_handoff",
+      "metric": "spatial_compliance",
+      "baseline": 0.5136,
+      "conditioned": 0.4527,
+      "delta": -0.0608
+    }
+  ],
+  "aggregate": {
+    "baseline_identity_palette_consistency": 0.6214,
+    "baseline_spatial_compliance": 0.5401,
+    "conditioned_identity_palette_consistency": 0.5295,
+    "conditioned_spatial_compliance": 0.5144
+  }
+}

@@ -232,6 +232,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="Fraction of Act-II edges to flip in counterfactual evaluation.",
     )
     parser.add_argument(
+        "--no-vectorized",
+        action="store_true",
+        help="Use the legacy film-by-film loop instead of vectorized mini-batch training.",
+    )
+    parser.add_argument(
         "--no-save-checkpoints",
         action="store_true",
         help="Disable saving .pt checkpoints for trained variants.",
@@ -264,6 +269,7 @@ def main(argv: list[str] | None = None) -> dict[str, Any]:
         dropout=args.dropout,
         seed=args.seed,
         device=target_device,
+        vectorized=not args.no_vectorized,
     )
 
     saved_checkpoints: dict[str, str] = {}
