@@ -115,6 +115,194 @@ class TorchNarrativeTGNConfig:
         )
 
 
+@dataclass
+class PreparedFilm:
+    """Model-independent NumPy encoding of one film, reusable across epochs.
+
+    Characters are indexed by first appearance. ``valid_msg`` marks edges whose endpoints
+    are both already in memory at their scene (temporal mode); ``sup_temporal`` marks edges
+    usable for next-scene edge-sign supervision (both endpoints on screen in the previous scene).
+    """
+
+    num_scenes: int
+    num_chars: int
+    feats: np.ndarray  # (T, n, 7)
+    present: np.ndarray  # (T, n) bool
+    tau: np.ndarray  # (T,)
+    tension: np.ndarray  # (T,)
+    act: np.ndarray  # (T,)
+    genre_idx: int
+    traj: np.ndarray  # (6,) with signed pos_delta at index 4
+    e_scene: np.ndarray
+    e_src: np.ndarray
+    e_dst: np.ndarray
+    e_type: np.ndarray
+    e_sign: np.ndarray
+    e_intensity: np.ndarray
+    e_power: np.ndarray
+    e_valid_msg: np.ndarray  # bool
+    e_sup_temporal: np.ndarray  # bool
+
+
+def prepare_film(film: FilmGraphSequence) -> PreparedFilm:
+    """Encode a film into padded-friendly NumPy arrays (done once per film)."""
+    cid_idx: dict[str, int] = {}
+    for scene in film.scenes:
+        for node in scene.nodes:
+            cid_idx.setdefault(node.character_id, len(cid_idx))
+    T, n = len(film.scenes), len(cid_idx)
+    feats = np.zeros((T, n, 7), dtype=np.float32)
+    present = np.zeros((T, n), dtype=bool)
+    tau = np.zeros(T, dtype=np.float32)
+    tension = np.zeros(T, dtype=np.float32)
+    act = np.zeros(T, dtype=np.int64)
+    for t, scene in enumerate(film.scenes):
+        tau[t] = scene.narrative_time
+        tension[t] = scene.scene_tension
+        act[t] = scene.act
+        for node in scene.nodes:
+            i = cid_idx[node.character_id]
+            traits = node.static_traits[:3] if len(node.static_traits) >= 3 else (0.0, 0.0, 0.0)
+            feats[t, i] = (
+                node.valence,
+                node.agency,
+                node.presence,
+                1.0 / max(node.billing_rank, 1),
+                traits[0],
+                traits[1],
+                traits[2],
+            )
+            present[t, i] = True
+    first_seen = present.argmax(axis=0) if T and n else np.zeros(n, dtype=np.int64)
+
+    rows: list[tuple[int, int, int, int, int, float, float, bool, bool]] = []
+    for t, scene in enumerate(film.scenes):
+        for e in scene.edges:
+            s = cid_idx.get(e.source_id)
+            d = cid_idx.get(e.target_id)
+            if s is None or d is None:
+                continue
+            valid = bool(first_seen[s] <= t and first_seen[d] <= t)
+            sup = bool(t >= 1 and present[t - 1, s] and present[t - 1, d])
+            rows.append(
+                (
+                    t,
+                    s,
+                    d,
+                    EDGE_TYPE_TO_INDEX[e.edge_type],
+                    int(e.sign),
+                    float(e.intensity),
+                    float(e.power_asymmetry),
+                    valid,
+                    sup,
+                )
+            )
+    cols = list(zip(*rows)) if rows else [()] * 9
+
+    def _arr(i: int, dtype: Any) -> np.ndarray:
+        return np.asarray(cols[i], dtype=dtype)
+
+    # Trajectory summary (mirrors TorchNarrativeTGN._trajectory_summary_tensor)
+    traj = np.zeros(6, dtype=np.float32)
+    if T:
+        val_by_scene = [
+            float(np.mean([nd.valence for nd in s.nodes])) if s.nodes else 0.0
+            for s in film.scenes
+        ]
+        ten_by_scene = [float(s.scene_tension) for s in film.scenes]
+        pos_ratio = [
+            float(np.mean([1.0 if e.sign > 0 else 0.0 for e in s.edges])) if s.edges else 0.5
+            for s in film.scenes
+        ]
+        mentor_exit = (
+            1.0
+            if any(nd.archetype == "mentor" and nd.presence < 0.5 for nd in film.scenes[-1].nodes)
+            else 0.0
+        )
+        traj[:] = [
+            val_by_scene[-1] - val_by_scene[0],
+            min(val_by_scene),
+            max(ten_by_scene),
+            ten_by_scene[-1],
+            pos_ratio[-1] - pos_ratio[0],
+            mentor_exit,
+        ]
+    return PreparedFilm(
+        num_scenes=T,
+        num_chars=n,
+        feats=feats,
+        present=present,
+        tau=tau,
+        tension=tension,
+        act=act,
+        genre_idx=GENRE_TO_INDEX[film.genre],
+        traj=traj,
+        e_scene=_arr(0, np.int64),
+        e_src=_arr(1, np.int64),
+        e_dst=_arr(2, np.int64),
+        e_type=_arr(3, np.int64),
+        e_sign=_arr(4, np.float32),
+        e_intensity=_arr(5, np.float32),
+        e_power=_arr(6, np.float32),
+        e_valid_msg=_arr(7, bool),
+        e_sup_temporal=_arr(8, bool),
+    )
+
+
+@dataclass
+class NarrativeBatch:
+    """Padded mini-batch tensors: nodes ``[B, T, N, D]`` plus flat sorted edge lists."""
+
+    B: int
+    T: int
+    N: int
+    feats: Any  # [B, T, N, 7]
+    present: Any  # [B, T, N] bool
+    scene_valid: Any  # [B, T] bool
+    tau: Any  # [B, T]
+    tension: Any  # [B, T]
+    act: Any  # [B, T] long
+    traj: Any  # [B, 6]
+    genre: Any  # [B] long
+    char_mask: Any  # [B, N] bool
+    mean_feats: Any  # [B, N, 7] (static ablation)
+    # Aggregation edges (sorted by scene in temporal mode); offsets are Python ints
+    e_b: Any
+    e_t: Any
+    e_s: Any
+    e_d: Any
+    e_type: Any
+    e_sign: Any
+    e_intensity: Any
+    e_power: Any
+    e_src_w: Any
+    e_dst_w: Any
+    offsets: list[int]
+    # Supervision edges: index into the aggregation edge list
+    sup_idx: Any
+    static: bool
+
+    def adjacency(self) -> tuple[Any, Any]:
+        """Return cooperative / adversarial masks, each ``[B, T, N, N]`` bool (src -> dst)."""
+        shape = (self.B, self.T, self.N, self.N)
+        coop = torch.zeros(shape, dtype=torch.bool, device=self.e_b.device)
+        adv = torch.zeros_like(coop)
+        pos = self.e_sign >= 0
+        coop[self.e_b[pos], self.e_t[pos], self.e_s[pos], self.e_d[pos]] = True
+        neg = ~pos
+        adv[self.e_b[neg], self.e_t[neg], self.e_s[neg], self.e_d[neg]] = True
+        return coop, adv
+
+
+@dataclass
+class BatchOutput:
+    genre_logits: Any  # [B, G]
+    film_emb: Any  # [B, genre_feat_dim]
+    scene_states: Any  # [B, T, N, H]
+    phase_logits: Any  # [B, T, 3] or None
+    batch: NarrativeBatch
+
+
 if TORCH_AVAILABLE:
     _ModuleBase = nn.Module
 else:  # pragma: no cover
@@ -593,6 +781,321 @@ class TorchNarrativeTGN(_ModuleBase):
         }
 
     # ------------------------------------------------------------------
+    # Vectorized mini-batch path
+    # ------------------------------------------------------------------
+
+    def collate(
+        self,
+        films: "list[FilmGraphSequence | PreparedFilm]",
+    ) -> NarrativeBatch:
+        """Pad a list of films into dense ``[B, T, N, D]`` tensors on the model device."""
+        device = self.device
+        prep = [f if isinstance(f, PreparedFilm) else prepare_film(f) for f in films]
+        static = not self.use_temporal
+        B = len(prep)
+        T = max([p.num_scenes for p in prep] + [1])
+        N = max([p.num_chars for p in prep] + [1])
+
+        feats = np.zeros((B, T, N, 7), dtype=np.float32)
+        present = np.zeros((B, T, N), dtype=bool)
+        scene_valid = np.zeros((B, T), dtype=bool)
+        tau = np.zeros((B, T), dtype=np.float32)
+        tension = np.zeros((B, T), dtype=np.float32)
+        act = np.zeros((B, T), dtype=np.int64)
+        traj = np.zeros((B, 6), dtype=np.float32)
+        genre = np.zeros(B, dtype=np.int64)
+        char_mask = np.zeros((B, N), dtype=bool)
+        mean_feats = np.zeros((B, N, 7), dtype=np.float32)
+        ecols: list[list[np.ndarray]] = [[] for _ in range(11)]
+
+        for b, p in enumerate(prep):
+            t_, n_ = p.num_scenes, p.num_chars
+            feats[b, :t_, :n_] = p.feats
+            present[b, :t_, :n_] = p.present
+            scene_valid[b, :t_] = True
+            tau[b, :t_], tension[b, :t_], act[b, :t_] = p.tau, p.tension, p.act
+            genre[b] = p.genre_idx
+            char_mask[b, :n_] = True
+            if self.use_temporal:
+                traj[b] = p.traj
+                if not self.use_signed_channels:
+                    traj[b, 4] = 0.0
+            if static and n_:
+                cnt = np.maximum(p.present.sum(axis=0), 1)[:, None]
+                mean_feats[b, :n_] = p.feats.sum(axis=0) / cnt
+            keep = np.ones(len(p.e_scene), dtype=bool) if static else p.e_valid_msg
+            sup_full = (p.e_scene >= 1) if static else p.e_sup_temporal
+            sc, s, d = p.e_scene[keep], p.e_src[keep], p.e_dst[keep]
+            if static:
+                sw = np.ones(len(sc), dtype=np.float32)
+                dw = sw
+            else:
+                sw = p.present[sc, s].astype(np.float32)
+                dw = p.present[sc, d].astype(np.float32)
+            for col, arr in enumerate(
+                [
+                    np.full(len(sc), b, dtype=np.int64),
+                    sc,
+                    s,
+                    d,
+                    p.e_type[keep],
+                    p.e_sign[keep],
+                    p.e_intensity[keep],
+                    p.e_power[keep],
+                    sw,
+                    dw,
+                    sup_full[keep],
+                ]
+            ):
+                ecols[col].append(arr)
+
+        def _cat(i: int, dtype: Any) -> np.ndarray:
+            return (
+                np.concatenate(ecols[i]).astype(dtype, copy=False)
+                if ecols[i]
+                else np.zeros(0, dtype=dtype)
+            )
+
+        e = [_cat(i, dt) for i, dt in enumerate(
+            [np.int64] * 5 + [np.float32] * 5 + [bool]
+        )]
+        order = np.argsort(e[1], kind="stable") if not static else np.arange(len(e[0]))
+        e = [x[order] for x in e]
+        counts = np.bincount(e[1], minlength=T)[:T] if not static else np.zeros(T, dtype=np.int64)
+        offsets = [0] + np.cumsum(counts).tolist()
+        sup_idx = np.nonzero(e[10])[0]
+
+        def _t(x: np.ndarray) -> "torch.Tensor":
+            return torch.from_numpy(np.ascontiguousarray(x)).to(device)
+
+        return NarrativeBatch(
+            B=B,
+            T=T,
+            N=N,
+            feats=_t(feats),
+            present=_t(present),
+            scene_valid=_t(scene_valid),
+            tau=_t(tau),
+            tension=_t(tension),
+            act=_t(act),
+            traj=_t(traj),
+            genre=_t(genre),
+            char_mask=_t(char_mask),
+            mean_feats=_t(mean_feats),
+            e_b=_t(e[0]),
+            e_t=_t(e[1]),
+            e_s=_t(e[2]),
+            e_d=_t(e[3]),
+            e_type=_t(e[4]),
+            e_sign=_t(e[5]),
+            e_intensity=_t(e[6]),
+            e_power=_t(e[7]),
+            e_src_w=_t(e[8]),
+            e_dst_w=_t(e[9]),
+            offsets=offsets,
+            sup_idx=_t(sup_idx),
+            static=static,
+        )
+
+    def _time_encoding_batch(self, tau: "torch.Tensor") -> "torch.Tensor":
+        """phi(tau) for a ``[B, T]`` tensor -> ``[B, T, time_dim]`` (zeros without act-phase)."""
+        dim = self.time_dim
+        if not self.use_act_phase:
+            return torch.zeros((*tau.shape, dim), dtype=torch.float32, device=tau.device)
+        half = dim // 2
+        idx = torch.arange(half, dtype=torch.float32, device=tau.device)
+        freqs = torch.exp(-idx * math.log(100.0) / max(half, 1))
+        angles = (tau * math.pi).unsqueeze(-1) * freqs
+        enc = torch.cat([torch.sin(angles), torch.cos(angles)], dim=-1)
+        if enc.shape[-1] < dim:
+            enc = torch.cat([enc, enc.new_zeros((*enc.shape[:-1], dim - enc.shape[-1]))], dim=-1)
+        return enc[..., :dim]
+
+    def _aggregate_batched(
+        self,
+        h: "torch.Tensor",
+        batch: NarrativeBatch,
+        lo: int,
+        hi: int,
+    ) -> "torch.Tensor":
+        """Signed message aggregation for edges ``[lo, hi)`` over all ``B*N`` characters."""
+        B, N, H = h.shape
+        hf = h.reshape(B * N, H)
+        sl = slice(lo, hi)
+        fs = batch.e_b[sl] * N + batch.e_s[sl]
+        fd = batch.e_b[sl] * N + batch.e_d[sl]
+        sign = batch.e_sign[sl]
+        meta = torch.stack(
+            [
+                sign if self.use_signed_channels else torch.zeros_like(sign),
+                batch.e_intensity[sl],
+                batch.e_power[sl],
+            ],
+            dim=-1,
+        )
+        onehot = F.one_hot(batch.e_type[sl], num_classes=self.num_edge_types).to(torch.float32)
+        pair_in = torch.cat([hf[fs], hf[fd], onehot, meta], dim=-1)
+        if self.use_signed_channels:
+            msgs = torch.where(
+                (sign >= 0.0).unsqueeze(-1),
+                torch.tanh(self.msg_pos(pair_in)),
+                torch.tanh(self.msg_neg(pair_in)),
+            )
+        else:
+            msgs = torch.tanh(self.msg_pos(pair_in))
+        w = msgs * batch.e_intensity[sl].unsqueeze(-1)
+        dw = batch.e_dst_w[sl].unsqueeze(-1)
+        sw = batch.e_src_w[sl].unsqueeze(-1)
+        agg = torch.zeros((B * N, H), dtype=torch.float32, device=h.device)
+        deg = torch.zeros((B * N, 1), dtype=torch.float32, device=h.device)
+        agg.index_add_(0, fd, w * dw)
+        deg.index_add_(0, fd, dw)
+        agg.index_add_(0, fs, 0.5 * w * sw)
+        deg.index_add_(0, fs, sw)
+        return (agg / deg.clamp(min=1.0)).view(B, N, H)
+
+    def forward_batch(
+        self,
+        films: "list[FilmGraphSequence | PreparedFilm] | NarrativeBatch",
+    ) -> BatchOutput:
+        """Vectorized forward over a mini-batch of films.
+
+        One batched ``GRUCell`` step over all ``B * N_max`` characters is executed per scene
+        step; absent / padded characters keep their memory (and padded scenes are masked out).
+        """
+        batch = films if isinstance(films, NarrativeBatch) else self.collate(films)
+        B, T, N = batch.B, batch.T, batch.N
+        H = self.hidden_dim
+        device = batch.feats.device
+        zeros_h = torch.zeros((B, N, H), dtype=torch.float32, device=device)
+
+        if batch.static:
+            m1 = self._aggregate_batched(zeros_h, batch, 0, len(batch.e_b)) if len(batch.e_b) else zeros_h
+            h1 = torch.tanh(self.static_proj(torch.cat([batch.mean_feats, m1], dim=-1)))
+            m2 = self._aggregate_batched(h1, batch, 0, len(batch.e_b)) if len(batch.e_b) else zeros_h
+            h2 = torch.tanh(self.static_proj(torch.cat([batch.mean_feats, m2], dim=-1)))
+            cm = batch.char_mask.unsqueeze(-1).to(torch.float32)
+            pooled = (h2 * cm).sum(1) / cm.sum(1).clamp(min=1.0)
+            film_emb = torch.cat([pooled, pooled, torch.zeros_like(batch.traj)], dim=-1)
+            return BatchOutput(
+                genre_logits=self.genre_head(film_emb),
+                film_emb=film_emb,
+                scene_states=h2.unsqueeze(1).expand(B, T, N, H),
+                phase_logits=None,
+                batch=batch,
+            )
+
+        t_enc = self._time_encoding_batch(batch.tau)  # [B, T, D]
+        h = zeros_h
+        states: list[torch.Tensor] = []
+        pooled_list: list[torch.Tensor] = []
+        for t in range(T):
+            lo, hi = batch.offsets[t], batch.offsets[t + 1]
+            m_agg = self._aggregate_batched(h, batch, lo, hi) if hi > lo else zeros_h
+            x_t = torch.cat(
+                [batch.feats[:, t], m_agg, t_enc[:, t].unsqueeze(1).expand(B, N, -1)], dim=-1
+            )
+            h_next = self.gru_cell(x_t.reshape(B * N, -1), h.reshape(B * N, H)).view(B, N, H)
+            pres = batch.present[:, t].unsqueeze(-1)
+            h = torch.where(pres, h_next, h)
+            pf = pres.to(torch.float32)
+            pooled_list.append((h_next * pf).sum(1) / pf.sum(1).clamp(min=1.0))
+            states.append(h)
+
+        scene_states = torch.stack(states, dim=1)  # [B, T, N, H]
+        pooled = torch.stack(pooled_list, dim=1)  # [B, T, H]
+        valid = batch.scene_valid.to(torch.float32)  # [B, T]
+
+        phase_logits = None
+        if self.use_learned_phase:
+            tau_val = batch.tau if self.use_act_phase else torch.zeros_like(batch.tau)
+            phase_logits = self.phase_head(
+                torch.cat([pooled, batch.tension.unsqueeze(-1), tau_val.unsqueeze(-1)], dim=-1)
+            )
+
+        def _wmean(weights: "torch.Tensor", denom_min: float) -> "torch.Tensor":
+            return (pooled * weights.unsqueeze(-1)).sum(1) / weights.sum(1, keepdim=True).clamp(
+                min=denom_min
+            )
+
+        if self.use_learned_phase:
+            probs = F.softmax(phase_logits, dim=-1) * valid.unsqueeze(-1)
+            act1 = _wmean(probs[..., 0], 1e-5)
+            act3 = _wmean(probs[..., 2], 1e-5)
+        elif not self.use_act_phase:
+            act1 = act3 = _wmean(valid, 1.0)
+        else:
+            act1 = _wmean(valid * (batch.act == 1).to(torch.float32), 1.0)
+            act3 = _wmean(valid * (batch.act == 3).to(torch.float32), 1.0)
+
+        film_emb = torch.cat([act1, act3, batch.traj], dim=-1)
+        return BatchOutput(
+            genre_logits=self.genre_head(film_emb),
+            film_emb=film_emb,
+            scene_states=scene_states,
+            phase_logits=phase_logits,
+            batch=batch,
+        )
+
+    def batch_edge_logits(
+        self, out: BatchOutput
+    ) -> tuple["torch.Tensor | None", "torch.Tensor", "torch.Tensor"]:
+        """Next-scene edge-sign logits ``[E, 2]``, targets ``[E]`` and film index ``[E]``."""
+        batch = out.batch
+        idx = batch.sup_idx
+        if idx.numel() == 0:
+            empty = torch.zeros(0, dtype=torch.long, device=idx.device)
+            return None, empty, empty
+        eb, et, es, ed = batch.e_b[idx], batch.e_t[idx], batch.e_s[idx], batch.e_d[idx]
+        states = out.scene_states
+        h_u = states[eb, et - 1, es]
+        h_v = states[eb, et - 1, ed]
+        t_enc = self._time_encoding_batch(batch.tau)[eb, et]
+        logits = self.edge_sign_logits_batch(h_u, h_v, t_enc)
+        targets = (batch.e_sign[idx] > 0).to(torch.long)
+        return logits, targets, eb
+
+    def compute_batch_loss(
+        self,
+        films: "list[FilmGraphSequence | PreparedFilm]",
+        edge_loss_weight: float = 0.5,
+        phase_loss_weight: float = 0.25,
+    ) -> tuple["torch.Tensor", dict[str, float]]:
+        """Batched multi-task loss; equals the mean of per-film ``compute_film_loss``."""
+        out = self.forward_batch(films)
+        batch = out.batch
+        device = batch.feats.device
+        genre_loss = F.cross_entropy(out.genre_logits, batch.genre)
+
+        edge_loss = torch.zeros((), dtype=torch.float32, device=device)
+        e_logits, e_targets, e_film = self.batch_edge_logits(out)
+        if e_logits is not None:
+            ce = F.cross_entropy(e_logits, e_targets, reduction="none")
+            tot = torch.zeros(batch.B, dtype=torch.float32, device=device).index_add_(0, e_film, ce)
+            cnt = torch.zeros(batch.B, dtype=torch.float32, device=device).index_add_(
+                0, e_film, torch.ones_like(ce)
+            )
+            edge_loss = (tot / cnt.clamp(min=1.0)).mean()
+
+        phase_loss = torch.zeros((), dtype=torch.float32, device=device)
+        if out.phase_logits is not None:
+            ce = F.cross_entropy(
+                out.phase_logits.reshape(-1, 3),
+                (batch.act - 1).clamp(0, 2).reshape(-1),
+                reduction="none",
+            ).view(batch.B, batch.T)
+            v = batch.scene_valid.to(torch.float32)
+            phase_loss = ((ce * v).sum(1) / v.sum(1).clamp(min=1.0)).mean()
+
+        total = genre_loss + edge_loss_weight * edge_loss + phase_loss_weight * phase_loss
+        return total, {
+            "total": float(total.detach().item()),
+            "genre": float(genre_loss.detach().item()),
+            "edge": float(edge_loss.detach().item()),
+            "phase": float(phase_loss.detach().item()),
+        }
+
+    # ------------------------------------------------------------------
     # NarrativeTGN-compatible NumPy inference interface
     # ------------------------------------------------------------------
 
@@ -786,8 +1289,13 @@ def train_torch_narrative_tgn(
     seed: int = 42,
     device: str | Any = "auto",
     model: TorchNarrativeTGN | None = None,
+    vectorized: bool = True,
 ) -> tuple[TorchNarrativeTGN, list[float]]:
-    """Train TorchNarrativeTGN end-to-end with AdamW and mini-batch gradient accumulation."""
+    """Train TorchNarrativeTGN end-to-end with AdamW.
+
+    With ``vectorized=True`` (default) each mini-batch is one padded ``forward_batch`` /
+    ``backward`` pass; ``vectorized=False`` keeps the legacy film-by-film loop (benchmarking).
+    """
     _require_torch()
     target_device = resolve_device(device)
 
@@ -814,26 +1322,35 @@ def train_torch_narrative_tgn(
     loss_history: list[float] = []
     indices = list(range(len(train_films)))
     rng = random.Random(seed)
+    prepared = [prepare_film(f) for f in train_films] if vectorized else []
+    bs = max(batch_size, 1)
 
     for _epoch in range(epochs):
         rng.shuffle(indices)
         epoch_loss = 0.0
         num_films = 0
 
-        for start in range(0, len(indices), max(batch_size, 1)):
-            batch_idx = indices[start : start + max(batch_size, 1)]
+        for start in range(0, len(indices), bs):
+            batch_idx = indices[start : start + bs]
             optimizer.zero_grad(set_to_none=True)
-            batch_losses: list[torch.Tensor] = []
 
-            for i in batch_idx:
-                film_loss, _ = model.compute_film_loss(
-                    train_films[i],
+            if vectorized:
+                mean_batch_loss, _ = model.compute_batch_loss(
+                    [prepared[i] for i in batch_idx],
                     edge_loss_weight=edge_loss_weight,
                     phase_loss_weight=phase_loss_weight,
                 )
-                batch_losses.append(film_loss)
+            else:
+                batch_losses: list[torch.Tensor] = []
+                for i in batch_idx:
+                    film_loss, _ = model.compute_film_loss(
+                        train_films[i],
+                        edge_loss_weight=edge_loss_weight,
+                        phase_loss_weight=phase_loss_weight,
+                    )
+                    batch_losses.append(film_loss)
+                mean_batch_loss = torch.stack(batch_losses).mean()
 
-            mean_batch_loss = torch.stack(batch_losses).mean()
             mean_batch_loss.backward()
             if grad_clip > 0.0:
                 nn.utils.clip_grad_norm_(model.parameters(), grad_clip)
@@ -851,8 +1368,9 @@ def train_torch_narrative_tgn(
 def evaluate_torch_model(
     model: TorchNarrativeTGN,
     test_films: list[FilmGraphSequence],
+    batch_size: int = 64,
 ) -> EvaluationMetrics:
-    """Evaluate genre accuracy, next-scene edge-sign accuracy, and mean coherence."""
+    """Evaluate genre accuracy, next-scene edge-sign accuracy, and mean coherence (batched)."""
     _require_torch()
     was_training = model.training
     model.eval()
@@ -864,50 +1382,29 @@ def evaluate_torch_model(
 
     try:
         with torch.no_grad():
-            device = model.device
-            for film in test_films:
-                genre_logits, scene_states, _, _ = model.forward_film(film)
-                pred_idx = int(torch.argmax(genre_logits).item())
-                if pred_idx == GENRE_TO_INDEX[film.genre]:
-                    genre_hits += 1
-
-                edge_u: list[torch.Tensor] = []
-                edge_v: list[torch.Tensor] = []
-                edge_t: list[torch.Tensor] = []
-                targets: list[int] = []
-
-                for idx in range(len(film.scenes) - 1):
-                    curr_states = scene_states[idx]
-                    next_scene = film.scenes[idx + 1]
-                    if model.use_act_phase:
-                        t_enc = torch_narrative_time_encoding(
-                            next_scene.narrative_time, model.time_dim, device=device
-                        )
-                    else:
-                        t_enc = torch.zeros(model.time_dim, dtype=torch.float32, device=device)
-                    for edge in next_scene.edges:
-                        if edge.source_id in curr_states and edge.target_id in curr_states:
-                            edge_u.append(curr_states[edge.source_id])
-                            edge_v.append(curr_states[edge.target_id])
-                            edge_t.append(t_enc)
-                            targets.append(1 if edge.sign > 0 else 0)
-
-                if edge_u:
-                    e_logits = model.edge_sign_logits_batch(
-                        torch.stack(edge_u, dim=0),
-                        torch.stack(edge_v, dim=0),
-                        torch.stack(edge_t, dim=0),
-                    )
+            bs = max(batch_size, 1)
+            for start in range(0, len(test_films), bs):
+                chunk = test_films[start : start + bs]
+                out = model.forward_batch(chunk)
+                batch = out.batch
+                genre_hits += int(
+                    (torch.argmax(out.genre_logits, dim=-1) == batch.genre).sum().item()
+                )
+                e_logits, e_targets, e_film = model.batch_edge_logits(out)
+                per_film = np.zeros(batch.B, dtype=np.float64)
+                if e_logits is not None:
                     preds = torch.argmax(e_logits, dim=-1)
-                    target_t = torch.tensor(targets, dtype=torch.long, device=device)
-                    edge_hits += int((preds == target_t).sum().item())
-                    edge_total += len(targets)
-
+                    edge_hits += int((preds == e_targets).sum().item())
+                    edge_total += int(e_targets.numel())
                     probs = F.softmax(e_logits, dim=-1).clamp(min=1e-6, max=1.0)
-                    chosen = probs.gather(1, target_t.unsqueeze(1)).squeeze(1)
-                    coherences.append(float(torch.log(chosen).mean().item()))
-                else:
-                    coherences.append(0.0)
+                    logp = torch.log(probs.gather(1, e_targets.unsqueeze(1)).squeeze(1))
+                    dev = logp.device
+                    tot = torch.zeros(batch.B, device=dev).index_add_(0, e_film, logp)
+                    cnt = torch.zeros(batch.B, device=dev).index_add_(
+                        0, e_film, torch.ones_like(logp)
+                    )
+                    per_film = (tot / cnt.clamp(min=1.0)).cpu().numpy().astype(np.float64)
+                coherences.extend(per_film.tolist())
     finally:
         if was_training:
             model.train()

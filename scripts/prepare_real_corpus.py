@@ -8,6 +8,7 @@ from collections.abc import Iterator, Sequence
 import gzip
 import json
 import logging
+import os
 from pathlib import Path
 import random
 import re
@@ -41,11 +42,20 @@ DEFAULT_MOVIESUM_HF_REPO = "rohitsaxena/MovieSum"
 DEFAULT_STAGE_HF_REPO = "allenai/stage"
 
 
-def download_file(url: str, dest: Path, *, timeout: float = 120.0) -> Path:
+def download_file(
+    url: str,
+    dest: Path,
+    *,
+    timeout: float = 120.0,
+    headers: dict[str, str] | None = None,
+) -> Path:
     """Stream-download a URL to ``dest`` atomically using stdlib urllib.request."""
     dest.parent.mkdir(parents=True, exist_ok=True)
     part_path = dest.with_suffix(dest.suffix + ".part")
-    req = urllib_request.Request(url, headers={"User-Agent": "cinema-narrative-gnn/0.1"})
+    req_headers = {"User-Agent": "cinema-narrative-gnn/0.1"}
+    if headers:
+        req_headers.update(headers)
+    req = urllib_request.Request(url, headers=req_headers)
     try:
         with urllib_request.urlopen(req, timeout=timeout) as resp, part_path.open("wb") as out:
             shutil.copyfileobj(resp, out, length=1024 * 256)
@@ -77,13 +87,27 @@ def download_imdb_tsvs(
     return paths
 
 
+HF_TOKEN_ENV = "HF_TOKEN"
+
+
+def get_hf_token() -> str | None:
+    """Return the optional HuggingFace token from the environment (never logged)."""
+    token = os.environ.get(HF_TOKEN_ENV, "").strip()
+    return token or None
+
+
 def download_hf_dataset_jsonl(
     repo_id: str,
     dest_path: Path,
     *,
     timeout: float = 120.0,
+    token: str | None = None,
 ) -> Path | None:
     """Download a HuggingFace screenplay dataset (MovieSum/STAGE) as JSONL.
+
+    When ``token`` is given it is sent as ``Authorization: Bearer <token>`` (needed for
+    gated repos such as ``allenai/stage``); it is never logged. On 401/403 a clean
+    warning is logged and ``None`` is returned so callers can fall back.
 
     Tries the optional ``datasets`` library first, then falls back to downloading
     raw ``.json`` / ``.jsonl`` files directly from the HuggingFace Hub API via
@@ -97,7 +121,9 @@ def download_hf_dataset_jsonl(
     try:
         import datasets as hf_datasets  # type: ignore[import-not-found]
 
-        ds_dict = hf_datasets.load_dataset(repo_id)
+        ds_dict = (
+            hf_datasets.load_dataset(repo_id, token=token) if token else hf_datasets.load_dataset(repo_id)
+        )
         part_path = dest_path.with_suffix(dest_path.suffix + ".part")
         with part_path.open("wt", encoding="utf-8", newline="\n") as handle:
             for split_name in ds_dict:
@@ -113,10 +139,32 @@ def download_hf_dataset_jsonl(
 
     # Path 2: stdlib urllib.request against HF Hub dataset tree API
     tree_url = f"https://huggingface.co/api/datasets/{repo_id}/tree/main"
-    req = urllib_request.Request(tree_url, headers={"User-Agent": "cinema-narrative-gnn/0.1"})
+    auth_headers = {"Authorization": f"Bearer {token}"} if token else None
+    req = urllib_request.Request(
+        tree_url, headers={"User-Agent": "cinema-narrative-gnn/0.1", **(auth_headers or {})}
+    )
     try:
         with urllib_request.urlopen(req, timeout=timeout) as resp:
             entries = json.loads(resp.read().decode("utf-8", errors="replace"))
+    except urllib_error.HTTPError as exc:
+        if exc.code in (401, 403):
+            if token:
+                logger.warning(
+                    "HuggingFace rejected HF_TOKEN for %s (HTTP %d); check token access to the gated "
+                    "dataset. Skipping.",
+                    repo_id,
+                    exc.code,
+                )
+            else:
+                logger.warning(
+                    "HuggingFace dataset %s is gated (HTTP %d); set the HF_TOKEN env var to download "
+                    "it. Skipping.",
+                    repo_id,
+                    exc.code,
+                )
+        else:
+            logger.warning("Could not query HuggingFace Hub for %s: HTTP %d", repo_id, exc.code)
+        return None
     except (urllib_error.URLError, TimeoutError, OSError, json.JSONDecodeError) as exc:
         logger.warning("Could not query HuggingFace Hub for %s: %s", repo_id, exc)
         return None
@@ -145,7 +193,7 @@ def download_hf_dataset_jsonl(
             for rel_path in json_files:
                 file_url = f"https://huggingface.co/datasets/{repo_id}/resolve/main/{rel_path}"
                 tmp_file = dest_path.parent / f".hf_tmp_{Path(rel_path).name}"
-                download_file(file_url, tmp_file, timeout=timeout)
+                download_file(file_url, tmp_file, timeout=timeout, headers=auth_headers)
                 try:
                     for record in iter_screenplay_records(tmp_file, allowed_root=dest_path.parent):
                         out.write(json.dumps(record, ensure_ascii=False) + "\n")
@@ -315,14 +363,106 @@ def _discover_screenplay_files(
     return found
 
 
+_ROMAN_RE = r"(?:ii|iii|iv|v|vi|vii|viii|ix|x|xi|xii)"
+_SEQUEL_SUBTITLE_WORDS = frozenset(
+    {"reloaded", "revolutions", "returns", "rises", "begins", "resurrections", "reborn", "forever"}
+)
+_SEQUEL_TAIL_RE = re.compile(rf"\s+(?:part\s+)?(?:\d{{1,2}}|{_ROMAN_RE})$")
+
+
+def franchise_base_title(title: str) -> str:
+    """Normalize a title to its franchise base (strip subtitles/sequel numerals)."""
+    text = re.sub(r"\(\d{4}\)\s*$", "", title.lower()).strip()
+    text = re.split(r"\s*[:\u2013\u2014]\s+|\s+-\s+", text, maxsplit=1)[0]
+    text = re.sub(r"[^a-z0-9\s]", " ", text)
+    text = " ".join(text.split())
+    for _ in range(3):
+        stripped = _SEQUEL_TAIL_RE.sub("", text)
+        words = stripped.split()
+        if len(words) > 1 and words[-1] in _SEQUEL_SUBTITLE_WORDS:
+            stripped = " ".join(words[:-1])
+        if stripped == text or not stripped:
+            break
+        text = stripped
+    return text
+
+
+def _is_word_prefix(a: str, b: str) -> bool:
+    if not a or not b:
+        return False
+    short, long_ = (a, b) if len(a) <= len(b) else (b, a)
+    return long_ == short or long_.startswith(short + " ")
+
+
+def top_cast_ids(
+    imdb_index: ImdbEntityIndex | None, imdb_title_id: str, *, top_n: int = 3
+) -> frozenset[str]:
+    """Return the top-billed ``nm*`` IDs for a title (empty when unknown)."""
+    if imdb_index is None:
+        return frozenset()
+    record = imdb_index.titles_by_id.get(imdb_title_id)
+    if record is None:
+        return frozenset()
+    ranked = sorted(record.cast, key=lambda m: m.billing_rank)[:top_n]
+    return frozenset(m.imdb_person_id for m in ranked if m.imdb_person_id.startswith("nm"))
+
+
+def group_franchise_clusters(
+    films: Sequence[FilmGraphSequence],
+    *,
+    imdb_index: ImdbEntityIndex | None = None,
+    min_shared_cast: int = 2,
+) -> list[list[FilmGraphSequence]]:
+    """Cluster films into franchises by base title and shared top-3 cast.
+
+    Two films are linked when they share a normalized base title, or when they share at
+    least ``min_shared_cast`` top-3 ``nm*`` cast IDs and are in the same genre or have
+    prefix-related titles. Clusters are the connected components (deterministic order).
+    """
+    ordered = sorted(films, key=lambda f: f.imdb_title_id)
+    parent = list(range(len(ordered)))
+
+    def find(i: int) -> int:
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+
+    def union(i: int, j: int) -> None:
+        ri, rj = find(i), find(j)
+        if ri != rj:
+            parent[max(ri, rj)] = min(ri, rj)
+
+    bases = [franchise_base_title(f.title) for f in ordered]
+    casts = [top_cast_ids(imdb_index, f.imdb_title_id) for f in ordered]
+    for i in range(len(ordered)):
+        for j in range(i + 1, len(ordered)):
+            if bases[i] and bases[i] == bases[j]:
+                union(i, j)
+            elif len(casts[i] & casts[j]) >= min_shared_cast and (
+                ordered[i].genre == ordered[j].genre or _is_word_prefix(bases[i], bases[j])
+            ):
+                union(i, j)
+
+    clusters: dict[int, list[FilmGraphSequence]] = {}
+    for idx, film in enumerate(ordered):
+        clusters.setdefault(find(idx), []).append(film)
+    return [clusters[k] for k in sorted(clusters)]
+
+
 def stratified_split_films(
     films: Sequence[FilmGraphSequence],
     *,
     train_ratio: float = 0.7,
     val_ratio: float = 0.15,
     seed: int = 42,
+    imdb_index: ImdbEntityIndex | None = None,
 ) -> tuple[list[FilmGraphSequence], list[FilmGraphSequence], list[FilmGraphSequence]]:
-    """Deterministically split films into (train, val, test) stratified by Genre."""
+    """Deterministically split films into (train, val, test), genre-stratified.
+
+    Franchise clusters (see :func:`group_franchise_clusters`) are assigned atomically so
+    sequels never leak across splits. A cluster is stratified under its majority genre.
+    """
     if not (0.0 < train_ratio < 1.0):
         raise ValueError(f"train_ratio must be in (0, 1), got {train_ratio}")
     if not (0.0 <= val_ratio < 1.0) or train_ratio + val_ratio >= 1.0:
@@ -332,36 +472,42 @@ def stratified_split_films(
         )
 
     rng = random.Random(seed)
-    by_genre: dict[Genre, list[FilmGraphSequence]] = {genre: [] for genre in Genre}
-    for film in films:
-        by_genre[film.genre].append(film)
+    clusters = group_franchise_clusters(films, imdb_index=imdb_index)
+    genre_order = list(Genre)
+    by_genre: dict[Genre, list[list[FilmGraphSequence]]] = {genre: [] for genre in Genre}
+    for cluster in clusters:
+        counts = Counter(f.genre for f in cluster)
+        primary = max(genre_order, key=lambda g: (counts.get(g, 0), -genre_order.index(g)))
+        by_genre[primary].append(cluster)
 
     train: list[FilmGraphSequence] = []
     val: list[FilmGraphSequence] = []
     test: list[FilmGraphSequence] = []
+    outputs = (train, val, test)
 
     for genre in Genre:
-        bucket = list(by_genre[genre])
+        bucket = by_genre[genre]
         if not bucket:
             continue
-        bucket.sort(key=lambda f: f.imdb_title_id)
         rng.shuffle(bucket)
-        n = len(bucket)
-        if n == 1:
-            n_train, n_val = 1, 0
-        elif n == 2:
-            n_train, n_val = 1, 0
+        n = sum(len(c) for c in bucket)
+        if n <= 2:
+            n_val, n_test = 0, 0
         else:
             n_val = max(1, int(round(n * val_ratio))) if val_ratio > 0 else 0
             n_test = max(1, int(round(n * (1.0 - train_ratio - val_ratio))))
-            n_train = n - n_val - n_test
-            if n_train < 1:
-                n_train = 1
+            if n - n_val - n_test < 1:
                 remaining = n - 1
                 n_val = max(1, remaining // 2) if val_ratio > 0 and remaining >= 2 else 0
-        train.extend(bucket[:n_train])
-        val.extend(bucket[n_train : n_train + n_val])
-        test.extend(bucket[n_train + n_val :])
+                n_test = n - 1 - n_val
+        targets = [n - n_val - n_test, n_val, n_test]
+        filled = [0, 0, 0]
+        # Largest clusters first so big franchises land before singletons fill the gaps.
+        for cluster in sorted(bucket, key=lambda c: -len(c)):
+            deficits = [targets[k] - filled[k] for k in range(3)]
+            k = max(range(3), key=lambda i: (deficits[i], -i))
+            outputs[k].extend(cluster)
+            filled[k] += len(cluster)
 
     rng.shuffle(train)
     rng.shuffle(val)
@@ -405,7 +551,9 @@ def prepare_corpus(
         if moviesum_path is None:
             download_hf_dataset_jsonl(hf_moviesum_repo, data_dir / "moviesum.jsonl")
         if stage_path is None:
-            download_hf_dataset_jsonl(hf_stage_repo, data_dir / "stage.jsonl")
+            download_hf_dataset_jsonl(
+                hf_stage_repo, data_dir / "stage.jsonl", token=get_hf_token()
+            )
 
     # 1. Load IMDb entity index if tables are present
     imdb_index: ImdbEntityIndex | None = None
@@ -480,6 +628,16 @@ def prepare_corpus(
         train_ratio=train_ratio,
         val_ratio=val_ratio,
         seed=seed,
+        imdb_index=imdb_index,
+    )
+    franchise_clusters = group_franchise_clusters(all_films, imdb_index=imdb_index)
+    split_of = {
+        f.imdb_title_id: name
+        for name, fs in (("train", train_films), ("val", val_films), ("test", test_films))
+        for f in fs
+    }
+    zero_leakage = all(
+        len({split_of[f.imdb_title_id] for f in c}) == 1 for c in franchise_clusters
     )
 
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -498,6 +656,8 @@ def prepare_corpus(
             "test": {"count": len(test_films), "genres": _genre_counts(test_films)},
         },
         "seed": seed,
+        "franchise_clusters": len(franchise_clusters),
+        "zero_franchise_leakage": zero_leakage,
     }
     if extractor is not None:
         manifest["llm_stats"] = dict(extractor.stats)
